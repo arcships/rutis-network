@@ -92,7 +92,7 @@ func (n *tailnet) acceptTagged(ctx context.Context, listener net.Listener, tag s
 			continue
 		}
 		select {
-		case incoming <- incomingPeer{peer.StableID, conn}:
+		case incoming <- incomingPeer{peer.StableID, &verifiedConn{conn, peer}}:
 		case <-ctx.Done():
 			conn.Close()
 			return

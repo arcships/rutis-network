@@ -25,6 +25,8 @@
 
 ## Go 版 Tailscale
 
+`tsnet` 独立行可通过 `credentialService.acquire(hostname, stateDir)` 获取入网密钥，按原配置保存节点状态。已验证的 `StableNodeID` 是命名连接和标签连接的授权标识；撤销只影响该节点。节点密钥有到期时间时，连接受该期限约束。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
+
 Go 嵌入方可以注册 `tailscale.NewPlugin(enroll)`。每个 tsnet 行启动时，回调取得主机名、状态目录和启动上下文，返回入网密钥和可选的 `ipn.StateStore`。为每个实例分别保存状态。系统守护进程继续使用已有登录身份，对端准入仍检查网络映射及 WhoIs。
 
 `go:link-tailscale` 通过本机 tailnet 按标签发现 worker，为每台建立独立连接，也支持指定单个节点。两种配置都可使用系统 tailscaled 或独立 tsnet 节点。管理插件通过 `rutis/loader` 创建、重载和移除连接行。[配置双端与管理连接](../design/04-link-tailscale.md)

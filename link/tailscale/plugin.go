@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"net"
 	"net/netip"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"tailscale.com/ipn"
 	"time"
 
 	"github.com/arcships/rutis-network/link/tcp"
@@ -32,12 +34,14 @@ type discovery struct {
 }
 
 type config struct {
-	Discover  *discovery    `json:"discover,omitempty"`
-	AllowTag  string        `json:"allowTag,omitempty"`
-	Dial      string        `json:"dial,omitempty"`
-	Listen    string        `json:"listen,omitempty"`
-	AllowPeer string        `json:"allowPeer,omitempty"`
-	TSNet     *embeddedNode `json:"tsnet,omitempty"`
+	LifecycleService  string        `json:"lifecycleService,omitempty"`
+	Discover          *discovery    `json:"discover,omitempty"`
+	AllowTag          string        `json:"allowTag,omitempty"`
+	Dial              string        `json:"dial,omitempty"`
+	Listen            string        `json:"listen,omitempty"`
+	AllowPeer         string        `json:"allowPeer,omitempty"`
+	CredentialService string        `json:"credentialService,omitempty"`
+	TSNet             *embeddedNode `json:"tsnet,omitempty"`
 }
 
 func validPeer(value string) bool {
@@ -114,11 +118,33 @@ func NewPlugin(enroll EnrollmentProvider) *rutis.Definition {
 			}
 			startup, endStartup := context.WithTimeout(row, 30*time.Second)
 			defer endStartup()
-			n, err := openNetwork(startup, cfg.TSNet, enroll)
+			life, err := lifecycle.Bind(row, cfg.LifecycleService)
+			if err != nil {
+				return err
+			}
+			source := enroll
+			if cfg.CredentialService != "" {
+				if source != nil || cfg.TSNet == nil || !lifecycle.Isolated(row, cfg.CredentialService) {
+					return errors.New("tsnet credentialService requires an isolated local provider")
+				}
+				var svc struct {
+					Acquire func(context.Context, string, string) (string, error)
+				}
+				if err = row.Use(cfg.CredentialService, &svc); err != nil {
+					return err
+				}
+				source = func(ctx context.Context, hostname, stateDir string) (string, ipn.StateStore, error) {
+					key, err := svc.Acquire(ctx, hostname, stateDir)
+					return key, nil, err
+				}
+			}
+			n, err := openNetwork(startup, cfg.TSNet, source)
 			if err != nil {
 				return err
 			}
 
+			n.life = life
+			n.tagged = cfg.Discover != nil || cfg.AllowTag != ""
 			ctx, cancel := context.WithCancel(row)
 			var workers sync.WaitGroup
 			row.Effect(func(context.Context) error {
@@ -170,19 +196,26 @@ func NewPlugin(enroll EnrollmentProvider) *rutis.Definition {
 func (n *tailnet) dialLoop(ctx, row context.Context, sessions tcp.Sessions, host string, dial func(context.Context) (net.Conn, error)) {
 	delay := 500 * time.Millisecond
 	for ctx.Err() == nil {
-		attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
+		life := n.life
+		if life == nil {
+			life = lifecycle.New()
+		}
+		a := life.Begin(ctx)
+		attempt, cancel := context.WithTimeout(a, 10*time.Second)
 		conn, err := dial(attempt)
 		cancel()
 		if err == nil {
 			start := time.Now()
-			err = n.peerSession(ctx, row, sessions, conn, host)
+			err = n.peerSession(a, row, sessions, conn, host)
 			if time.Since(start) >= time.Minute {
 				delay = 500 * time.Millisecond
 			}
 		}
+		a.Complete(err)
 		if ctx.Err() != nil {
 			return
 		}
+
 		if errors.Is(err, errKeyExpired) {
 			delay = 30 * time.Second
 		}
@@ -221,10 +254,19 @@ func (n *tailnet) accept(ctx context.Context, sessions tcp.Sessions, listener ne
 			}
 			return
 		}
-		check, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err = n.admit(check, conn.RemoteAddr(), allowed)
+		life := n.life
+		if life == nil {
+			life = lifecycle.New()
+		}
+		a := life.Begin(ctx)
+		check, cancel := context.WithTimeout(a, 5*time.Second)
+		node, err := n.admit(check, conn.RemoteAddr(), allowed)
+		if err == nil {
+			err = a.Authorize(string(node.StableID), node.KeyExpiry)
+		}
 		cancel()
 		if err != nil {
+			a.Complete(err)
 			conn.Close()
 			if ctx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "link/tailscale listen:", err)
@@ -234,21 +276,82 @@ func (n *tailnet) accept(ctx context.Context, sessions tcp.Sessions, listener ne
 		// This row pins one tailnet node. Its fresh, admitted TCP connection
 		// can recover from an old half-open socket after that node restarts.
 		closeActive()
-		peerCtx, stop := context.WithCancel(ctx)
+		peerCtx, stop := context.WithCancel(a)
 		stopSession = stop
 		session.Go(func() {
-			if err := n.peerSession(peerCtx, ctx, sessions, conn, allowed); err != nil && peerCtx.Err() == nil {
+			err := n.carry(peerCtx, ctx, sessions, &verifiedConn{conn, node}, allowed)
+			a.Complete(err)
+			if err != nil && peerCtx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "link/tailscale session:", err)
 			}
 		})
 	}
 }
 
-func (n *tailnet) peerSession(peer, row context.Context, sessions tcp.Sessions, conn net.Conn, target string) error {
-	done, err := tcp.OpenManaged(peer, row, conn, sessions)
+func (n *tailnet) peerSession(peer, row context.Context, sessions tcp.Sessions, conn net.Conn, target string) (result error) {
+	a, ok := peer.(*lifecycle.Attempt)
+	if !ok {
+		life := n.life
+		if life == nil {
+			life = lifecycle.New()
+		}
+		a = life.Begin(peer)
+	}
+	defer func() { a.Complete(result) }()
+	verified, ok := conn.(*verifiedConn)
+	if !ok {
+		conn.Close()
+		return errors.New("missing verified tailnet principal")
+	}
+	if err := a.Authorize(string(verified.node.StableID), verified.node.KeyExpiry); err != nil {
+		conn.Close()
+		return err
+	}
+	return n.carry(a, row, sessions, conn, target)
+}
+func (n *tailnet) carry(peer, row context.Context, sessions tcp.Sessions, conn net.Conn, target string) error {
+	// Named rows follow the same network-map invalidations as tagged discovery.
+	run, stop := context.WithCancelCause(peer)
+	defer stop(nil)
+	if v, ok := conn.(*verifiedConn); ok && n.life != nil && !n.tagged {
+		signals := make(chan struct{}, 1)
+		var watchers sync.WaitGroup
+		defer func() { stop(nil); watchers.Wait() }()
+		watchers.Go(func() { n.watchChanges(run, signals) })
+		watchers.Go(func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-run.Done():
+					return
+				case <-signals:
+				case <-ticker.C:
+				}
+				check, cancel := context.WithTimeout(run, 5*time.Second)
+				s, err := n.status(check)
+				cancel()
+				if err != nil {
+					stop(err)
+					return
+				}
+				node, _ := findPeer(s, target)
+				if node == nil || node.ID != v.node.StableID || node.Expired {
+					stop(lifecycle.ErrRevoked)
+					return
+				}
+			}
+		})
+	}
+	done, err := tcp.OpenManaged(run, row, conn, sessions)
 	if err != nil {
 		return err
 	}
+	lifecycle.Attached(peer)
 	fmt.Fprintf(os.Stderr, "link/tailscale connected %s path=%s\n", target, n.path(peer, target))
-	return <-done
+	err = <-done
+	if cause := context.Cause(run); cause != nil {
+		return cause
+	}
+	return err
 }

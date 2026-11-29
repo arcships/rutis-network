@@ -25,6 +25,8 @@ Install the independent Go plugin at both ends. One row listens for WSS and the 
 
 ## Go Tailscale
 
+A standalone `tsnet` row obtains the join key from `credentialService.acquire(hostname, stateDir)` and keeps state in its configured store. Named and tagged sessions use the verified `StableNodeID` as the grant. Revocation targets that node. A known node key expiry bounds its connection. [Local controls and cursors](../../link/lifecycle/README.md)
+
 An embedding host can register `tailscale.NewPlugin(enroll)`. For each tsnet row startup the callback receives its hostname, state directory and startup context and returns its enrollment key and optional `ipn.StateStore`. Keep each instance's state separate. System-daemon rows keep their existing login. Peer admission still checks the daemon's network map and WhoIs.
 
 `go:link-tailscale` discovers tagged workers on the local tailnet and opens a TCP session to each. It also supports a single pinned peer. Both modes work with system tailscaled or an embedded tsnet node. A management plugin can create, reload and remove a row through `rutis/loader`. [Configure and manage a Tailscale link](../design/04-link-tailscale.en.md)
