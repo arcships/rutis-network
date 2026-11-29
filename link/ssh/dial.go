@@ -37,10 +37,29 @@ type sessionStream struct {
 
 func (t *sessionStream) Close() error { return t.transport.Close() }
 
-func authenticate(ctx context.Context, raw net.Conn, address string, p profile) (*ssh.Client, error) {
+func (p profile) hostVerifier(address string) (ssh.HostKeyCallback, []string, error) {
+	if !p.validTrust() {
+		return nil, nil, errCredentials
+	}
+	if p.HostKeySHA256 != "" {
+		return func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			if ssh.FingerprintSHA256(key) != p.HostKeySHA256 {
+				return errHostKey
+			}
+			return nil
+		}, nil, nil
+	}
 	hosts, err := knownhosts.NewDB(p.KnownHosts)
 	if err != nil {
-		return nil, errCredentials
+		return nil, nil, errCredentials
+	}
+	return hosts.HostKeyCallback(), hosts.HostKeyAlgorithms(address), nil
+}
+
+func authenticate(ctx context.Context, raw net.Conn, address string, p profile) (*ssh.Client, error) {
+	trust, pinned, err := p.hostVerifier(address)
+	if err != nil {
+		return nil, err
 	}
 	var auth ssh.AuthMethod
 	if p.IdentityFile != "" {
@@ -66,12 +85,10 @@ func authenticate(ctx context.Context, raw net.Conn, address string, p profile) 
 	// Prefer a pinned key on multi-key servers. Keep other supported host
 	// algorithms available for certificates signed by a trusted host CA.
 	algorithms := ssh.SupportedAlgorithms()
-	pinned := hosts.HostKeyAlgorithms(address)
 	hostKeys := algorithms.HostKeys
 	sort.SliceStable(hostKeys, func(i, j int) bool {
 		return slices.Contains(pinned, hostKeys[i]) && !slices.Contains(pinned, hostKeys[j])
 	})
-	trust := hosts.HostKeyCallback()
 	cfg := &ssh.ClientConfig{
 		User:              p.User,
 		Auth:              []ssh.AuthMethod{auth},

@@ -29,6 +29,8 @@
 
 ## Go SSH 插件
 
+三个 SSH 角色都支持在 profile 中用 `hostKeySHA256` 固定跳板机密钥，填入从可信管理员取得的完整 OpenSSH `SHA256:…` 指纹。`knownHosts` 与 `hostKeySHA256` 二选一。跳板密钥变化时返回 `ssh-host-key-rejected` 并停止重拨。用户密钥或 agent 登录和内层端点策略继续生效。
+
 `go:link-ssh-dial` 通过 SSH 连接目标 listener。使用 VPS 中继时，接收端的 `go:link-ssh-listen` 申请远端回环端口并直接接入 rutis 会话，`go:link-ssh-tunnel` 则将入站流转发给现有 TCP 服务。两端都拨入 VPS 原有的 SSH 端口。每个行实例独立提供配置、启停、状态和重连控制。[两端配置、控制接口与测试](../design/03-link-ssh.md)
 
 ## WebRTC 浏览器与原生连接

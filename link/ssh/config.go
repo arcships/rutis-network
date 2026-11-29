@@ -2,6 +2,8 @@
 package linkssh
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -21,12 +23,22 @@ const (
 
 // Credentials are selected by name. Only the deployment supplies local file paths.
 type profile struct {
-	User         string `json:"user"`
-	KnownHosts   string `json:"knownHosts"`
-	IdentityFile string `json:"identityFile"`
-	CA           string `json:"ca"`
-	Cert         string `json:"cert"`
-	Key          string `json:"key"`
+	User          string `json:"user"`
+	HostKeySHA256 string `json:"hostKeySHA256,omitempty"`
+	KnownHosts    string `json:"knownHosts"`
+	IdentityFile  string `json:"identityFile"`
+	CA            string `json:"ca"`
+	Cert          string `json:"cert"`
+	Key           string `json:"key"`
+}
+
+func (p profile) validTrust() bool {
+	if p.HostKeySHA256 == "" {
+		return p.KnownHosts != ""
+	}
+	raw, ok := strings.CutPrefix(p.HostKeySHA256, "SHA256:")
+	hash, err := base64.RawStdEncoding.Strict().DecodeString(raw)
+	return p.KnownHosts == "" && ok && err == nil && len(hash) == sha256.Size && base64.RawStdEncoding.EncodeToString(hash) == raw
 }
 
 type endpoint struct {
@@ -103,8 +115,8 @@ func (cfg config) validate(r role) error {
 		return errors.New("declare at least one SSH credential profile")
 	}
 	for name, p := range cfg.Profiles {
-		if name == "" || p.User == "" || p.KnownHosts == "" {
-			return errors.New("a credential profile requires user and knownHosts")
+		if name == "" || p.User == "" || !p.validTrust() {
+			return errors.New("a credential profile requires user and exactly one of knownHosts or a valid hostKeySHA256")
 		}
 		if r == tunnelRole && (p.CA != "" || p.Cert != "" || p.Key != "") {
 			return errors.New("configure mTLS on the tunnel target")
@@ -171,14 +183,14 @@ func (s settings) patch(fields map[string]any, r role, profiles map[string]profi
 func schema(r role) map[string]any {
 	text := map[string]any{"type": "string", "minLength": 1}
 	flag := map[string]any{"type": "boolean"}
-	required := []string{"user", "knownHosts"}
-	credentialFields := map[string]any{"user": text, "knownHosts": text, "identityFile": text}
+	required := []string{"user"}
+	credentialFields := map[string]any{"user": text, "knownHosts": text, "hostKeySHA256": text, "identityFile": text}
 	if r != tunnelRole {
 		required = append(required, "ca", "cert", "key")
 		credentialFields["ca"], credentialFields["cert"], credentialFields["key"] = text, text, text
 	}
 	credentials := map[string]any{
-		"type": "object", "additionalProperties": false, "required": required, "properties": credentialFields,
+		"type": "object", "additionalProperties": false, "required": required, "properties": credentialFields, "oneOf": []map[string]any{{"required": []string{"knownHosts"}}, {"required": []string{"hostKeySHA256"}}},
 	}
 	fields := map[string]any{
 		"profiles":   map[string]any{"type": "object", "minProperties": 1, "additionalProperties": credentials},
