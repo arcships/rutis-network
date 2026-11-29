@@ -29,6 +29,8 @@ Install the independent Go plugin at both ends. One row listens for WSS and the 
 
 ## Go SSH plugins
 
+Configure `signerService` in a profile to provide `publicKey(profile)` and `sign(profile, data, algorithm)`. The adapter verifies the returned SSH signature (`format`, `blob`) before use. Revoke the profile to end its gateway leg and forwards. Revoke an individual reverse mTLS client by `spki:<hex SHA-256>`, or close a forwarding stream by handle. [Local controls and cursors](../../link/lifecycle/README.md)
+
 A profile may select `hostKeySHA256` with the complete OpenSSH `SHA256:…` fingerprint obtained from its trusted gateway administrator. Choose one of `knownHosts` and `hostKeySHA256`. All three roles verify that gateway before forwarding. A changed key yields `ssh-host-key-rejected` and stops redial. User key or agent authentication and the inner endpoint policy still apply.
 
 `go:link-ssh-dial` reaches a target listener through SSH. To use a VPS relay, the receiving host can run `go:link-ssh-listen` to accept rutis sessions on a remote loopback bind or `go:link-ssh-tunnel` to forward incoming streams to an existing TCP service. Both endpoints dial the existing SSH port on the VPS. Each row provides its own configuration, start, stop, status and reconnect controls. [Host configuration, controls and tests](../design/03-link-ssh.en.md)

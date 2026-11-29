@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"github.com/arcships/rutis-network/link/lifecycle"
+	"golang.org/x/crypto/ssh"
 	"os"
 	"strconv"
 	"sync"
@@ -30,6 +32,7 @@ type snapshot struct {
 }
 
 type control struct {
+	life     *lifecycle.Row
 	role     role
 	row      context.Context
 	profiles map[string]profile
@@ -236,7 +239,25 @@ func apply(row *rutis.Ctx, cfg config, r role) error {
 	if err := cfg.validate(r); err != nil {
 		return err
 	}
-	c := &control{role: r, row: row, profiles: cfg.Profiles, instance: rand.Text(), changed: make(chan struct{})}
+	life, err := lifecycle.Bind(row, cfg.LifecycleService)
+	if err != nil {
+		return err
+	}
+	for name, p := range cfg.Profiles {
+		if p.SignerService == "" {
+			continue
+		}
+		if !lifecycle.Isolated(row, p.SignerService) {
+			return errors.New("signerService requires isolate")
+		}
+		var svc signerService
+		if err := row.Use(p.SignerService, &svc); err != nil {
+			return err
+		}
+		p.signer = func(ctx context.Context) (ssh.Signer, error) { return svc.acquire(ctx, name) }
+		cfg.Profiles[name] = p
+	}
+	c := &control{life: life, role: r, row: row, profiles: cfg.Profiles, instance: rand.Text(), changed: make(chan struct{})}
 	if r != tunnelRole {
 		if err := row.Use("rutis/sessions", &c.sessions); err != nil {
 			return err

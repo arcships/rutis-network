@@ -2,9 +2,11 @@ package linkssh
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"net"
 	"os"
@@ -77,25 +79,48 @@ func (c *control) serveReverse(parent context.Context, client *ssh.Client, ln ne
 	return done
 }
 
-func (c *control) serveStream(ctx context.Context, stream net.Conn, identity *tls.Config, target string) error {
+func (c *control) serveStream(ctx context.Context, stream net.Conn, identity *tls.Config, target string) (result error) {
+	var a *lifecycle.Attempt
+	if c.life != nil {
+		a = c.life.Begin(ctx)
+		defer func() { a.Complete(result) }()
+		ctx = a
+	}
 	if c.role == listenRole {
 		secure, err := tcp.AdmitTLS(ctx, stream, identity)
 		if err != nil {
 			return err
 		}
+		if a != nil {
+			sum := sha256.Sum256(secure.ConnectionState().PeerCertificates[0].RawSubjectPublicKeyInfo)
+			if err := a.Authorize(fmt.Sprintf("spki:%x", sum), time.Time{}); err != nil {
+				return err
+			}
+		}
 		done, err := tcp.OpenManaged(ctx, c.row, &sessionStream{Conn: secure, transport: stream}, c.sessions)
 		if err != nil {
 			return err
 		}
+		if a != nil {
+			a.Attached()
+		}
 		defer c.trackStream()()
 		return <-done
+	}
+	if a != nil {
+		if err := a.Authorize("", time.Time{}); err != nil {
+			return err
+		}
 	}
 	local, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", target)
 	if err != nil {
 		return err
 	}
+	if a != nil {
+		a.Attached()
+	}
 	defer local.Close()
-	stop := context.AfterFunc(ctx, func() { local.Close() })
+	stop := context.AfterFunc(ctx, func() { local.Close(); stream.Close() })
 	defer stop()
 	defer c.trackStream()()
 	return forward(stream, local)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"net"
 	"os"
@@ -62,7 +63,13 @@ func authenticate(ctx context.Context, raw net.Conn, address string, p profile) 
 		return nil, err
 	}
 	var auth ssh.AuthMethod
-	if p.IdentityFile != "" {
+	if p.signer != nil {
+		signer, err := p.signer(ctx)
+		if err != nil {
+			return nil, errCredentials
+		}
+		auth = ssh.PublicKeys(signer)
+	} else if p.IdentityFile != "" {
 		key, err := os.ReadFile(p.IdentityFile)
 		if err != nil {
 			return nil, errCredentials
@@ -122,6 +129,19 @@ func authenticate(ctx context.Context, raw net.Conn, address string, p profile) 
 // open bounds SSH negotiation and the first channel or remote bind request.
 // Each row owns a dedicated SSH connection. Reverse roles share it among their streams.
 func (c *control) open(run context.Context, e endpoint) (done <-chan error, err error) {
+	a, err := lifecycle.Start(run, c.life, e.Profile)
+	if err != nil {
+		return nil, err
+	}
+	run = a
+	defer func() {
+		if err != nil {
+			a.Complete(err)
+		} else {
+			a.Attached()
+			done = a.Join(done)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(run, 10*time.Second)
 	defer cancel()
 	c.update(func(s *snapshot) { s.Phase, s.RetryAt = "dialing", "" })

@@ -2,10 +2,12 @@
 package linkssh
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/ssh"
 	"net"
 	"strconv"
 	"strings"
@@ -23,6 +25,8 @@ const (
 
 // Credentials are selected by name. Only the deployment supplies local file paths.
 type profile struct {
+	SignerService string `json:"signerService,omitempty"`
+	signer        func(context.Context) (ssh.Signer, error)
 	User          string `json:"user"`
 	HostKeySHA256 string `json:"hostKeySHA256,omitempty"`
 	KnownHosts    string `json:"knownHosts"`
@@ -51,6 +55,7 @@ type endpoint struct {
 }
 
 type config struct {
+	LifecycleService string `json:"lifecycleService,omitempty"`
 	endpoint
 	Profiles       map[string]profile `json:"profiles"`
 	ControlService string             `json:"controlService"`
@@ -115,6 +120,9 @@ func (cfg config) validate(r role) error {
 		return errors.New("declare at least one SSH credential profile")
 	}
 	for name, p := range cfg.Profiles {
+		if p.SignerService != "" && p.IdentityFile != "" {
+			return errors.New("choose one SSH identity source")
+		}
 		if name == "" || p.User == "" || !p.validTrust() {
 			return errors.New("a credential profile requires user and exactly one of knownHosts or a valid hostKeySHA256")
 		}
@@ -184,7 +192,7 @@ func schema(r role) map[string]any {
 	text := map[string]any{"type": "string", "minLength": 1}
 	flag := map[string]any{"type": "boolean"}
 	required := []string{"user"}
-	credentialFields := map[string]any{"user": text, "knownHosts": text, "hostKeySHA256": text, "identityFile": text}
+	credentialFields := map[string]any{"signerService": text, "user": text, "knownHosts": text, "hostKeySHA256": text, "identityFile": text}
 	if r != tunnelRole {
 		required = append(required, "ca", "cert", "key")
 		credentialFields["ca"], credentialFields["cert"], credentialFields["key"] = text, text, text
@@ -193,8 +201,8 @@ func schema(r role) map[string]any {
 		"type": "object", "additionalProperties": false, "required": required, "properties": credentialFields, "oneOf": []map[string]any{{"required": []string{"knownHosts"}}, {"required": []string{"hostKeySHA256"}}},
 	}
 	fields := map[string]any{
-		"profiles":   map[string]any{"type": "object", "minProperties": 1, "additionalProperties": credentials},
-		"sshAddress": text, "profile": text, "controlService": text, "autoStart": flag, "reconnect": flag,
+		"profiles":         map[string]any{"type": "object", "minProperties": 1, "additionalProperties": credentials},
+		"lifecycleService": text, "sshAddress": text, "profile": text, "controlService": text, "autoStart": flag, "reconnect": flag,
 	}
 	if r == dialRole {
 		fields["targetAddress"], fields["servername"] = text, text
