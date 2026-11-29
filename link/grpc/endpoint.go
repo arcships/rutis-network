@@ -21,6 +21,7 @@ import (
 // attached and unloaded independently of the server and its other RPCs.
 type Endpoint struct {
 	wire.UnimplementedLinkServer
+	anonymous  bool
 	clientName string
 	mu         sync.Mutex
 	bound      *binding
@@ -44,6 +45,15 @@ func Register(server grpc.ServiceRegistrar, clientName string) (*Endpoint, error
 	e := &Endpoint{clientName: clientName}
 	wire.RegisterLinkServer(server, e)
 	return e, nil
+}
+
+// NewPlainServer creates a dedicated anonymous h2c ingress with only Tunnel
+// registered. Bind the endpoint before serving on the deployment's chosen listener.
+func NewPlainServer() (*grpc.Server, *Endpoint) {
+	server := grpc.NewServer(grpc.MaxRecvMsgSize(MaxWireSize), grpc.MaxSendMsgSize(MaxWireSize))
+	e := &Endpoint{anonymous: true}
+	wire.RegisterLinkServer(server, e)
+	return server, e
 }
 
 // Bind connects the registered method to this plugin's injected session service.
@@ -107,16 +117,18 @@ func (e *Endpoint) Drain(ctx context.Context) error {
 }
 
 func (e *Endpoint) Tunnel(stream grpc.BidiStreamingServer[wire.Frame, wire.Frame]) error {
-	p, ok := peer.FromContext(stream.Context())
-	if !ok {
-		return status.Error(codes.Unauthenticated, "mTLS required")
-	}
-	tlsInfo, ok := p.AuthInfo.(credentials.TLSInfo)
-	if !ok || len(tlsInfo.State.VerifiedChains) == 0 || len(tlsInfo.State.PeerCertificates) == 0 {
-		return status.Error(codes.Unauthenticated, "verified client certificate required")
-	}
-	if tlsInfo.State.PeerCertificates[0].VerifyHostname(e.clientName) != nil {
-		return status.Error(codes.PermissionDenied, "client certificate name rejected")
+	if !e.anonymous {
+		p, ok := peer.FromContext(stream.Context())
+		if !ok {
+			return status.Error(codes.Unauthenticated, "mTLS required")
+		}
+		tlsInfo, ok := p.AuthInfo.(credentials.TLSInfo)
+		if !ok || len(tlsInfo.State.VerifiedChains) == 0 || len(tlsInfo.State.PeerCertificates) == 0 {
+			return status.Error(codes.Unauthenticated, "verified client certificate required")
+		}
+		if tlsInfo.State.PeerCertificates[0].VerifyHostname(e.clientName) != nil {
+			return status.Error(codes.PermissionDenied, "client certificate name rejected")
+		}
 	}
 	e.mu.Lock()
 	b := e.bound

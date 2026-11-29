@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -56,6 +57,7 @@ func (id Identity) tlsConfig(requireCert bool) (*tls.Config, error) {
 
 type ClientConfig struct {
 	Identity
+	Plaintext  bool         `json:"plaintext,omitempty"`
 	Cloud      *CloudConfig `json:"cloud,omitempty"`
 	Address    string       `json:"address"`
 	ServerName string       `json:"serverName"`
@@ -65,12 +67,16 @@ var ClientPlugin = rutis.Define(rutis.Plugin[ClientConfig]{
 	Name: "link-grpc", Inject: []string{"rutis/sessions"},
 	Schema: map[string]any{
 		"type": "object", "additionalProperties": false,
-		"required": []string{"address", "caFile"},
-		"anyOf": []map[string]any{
-			{"required": []string{"certFile", "keyFile"}},
-			{"required": []string{"cloud"}, "properties": map[string]any{"cloud": map[string]any{"required": []string{"bearerFile"}}}},
+		"required": []string{"address"},
+		"oneOf": []map[string]any{
+			{"required": []string{"plaintext"}, "properties": map[string]any{"plaintext": map[string]any{"const": true}, "cloud": false, "caFile": false, "certFile": false, "keyFile": false, "serverName": false}},
+			{"required": []string{"caFile"}, "properties": map[string]any{"plaintext": map[string]any{"const": false}}, "anyOf": []map[string]any{
+				{"required": []string{"certFile", "keyFile"}},
+				{"required": []string{"cloud"}, "properties": map[string]any{"cloud": map[string]any{"required": []string{"bearerFile"}}}},
+			}},
 		},
 		"properties": map[string]any{
+			"plaintext": map[string]any{"type": "boolean"},
 			"cloud": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"pair", "target"}, "properties": map[string]any{
 				"pair":         map[string]any{"type": "string", "minLength": 1},
 				"target":       map[string]any{"type": "string", "minLength": 1},
@@ -158,6 +164,12 @@ func (c *Client) set(s ClientStatus) {
 }
 
 func (c *Client) newConn() (*grpc.ClientConn, error) {
+	if c.config.Plaintext {
+		if c.config.Cloud != nil || c.config.Identity != (Identity{}) || c.config.ServerName != "" {
+			return nil, errors.New("plaintext requires a dedicated direct endpoint without TLS or cloud credentials")
+		}
+		return newTransport(c.config.Address, insecure.NewCredentials())
+	}
 	return dial(c.config.Identity, c.config.Address, c.config.ServerName, c.config.Cloud == nil || c.config.Cloud.BearerFile == "")
 }
 
@@ -175,8 +187,12 @@ func dial(id Identity, address, name string, requireCert bool) (*grpc.ClientConn
 		return nil, err
 	}
 	tc.ServerName = name
+	return newTransport(address, credentials.NewTLS(tc))
+}
+
+func newTransport(address string, creds credentials.TransportCredentials) (*grpc.ClientConn, error) {
 	return grpc.NewClient("passthrough:///"+address,
-		grpc.WithTransportCredentials(credentials.NewTLS(tc)),
+		grpc.WithTransportCredentials(creds),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 5 * time.Minute, Timeout: 20 * time.Second}),
 		grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(MaxWireSize), grpc.MaxCallRecvMsgSize(MaxWireSize)))
 }
