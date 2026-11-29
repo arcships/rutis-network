@@ -4,6 +4,8 @@
 关联 issue：[#1](https://github.com/arcships/rutis-network/issues/1)。
 配套：[SKILL.md](../../.agents/skills/rutis-link-plugin/SKILL.md)、[link-plugin-api.md](../../.agents/skills/rutis-link-plugin/references/link-plugin-api.md)。
 
+九种适配器的首次准入、宿主凭据注入和在线撤销见 [#47 设计提案](47-link-admission.md)。
+
 ## 1. 问题
 
 0.19 把链接层从 session 核心里拆出去之后，扩展点变成“普通插件拿到一条能收发消息的连接，交给 `rutis/sessions`”。但文档只覆盖 WebSocket / pipe / memory，没有回答：
@@ -49,6 +51,7 @@ link plugin
 ### D4 准入与身份分开
 
 - 准入发生在 `open` / `Session::new` **之前**。失败就关闭连接，不创建 session。
+- 每行声明接受何种连接。显式开放的裸 TCP 行可以仅凭连通和本地入口规则放行，状态报告明文、对端未认证。`Hello` 仍由远端自报。需要密码学证明的行执行自己的校验，失败时保持原策略。[各模式的准入语义](47-link-admission.md)
 - 身份来自 session `Hello` 的 `endpoint`；rutis 信任它，用它命名 `<id>:<plugin>`。
 - `open(far)` 不加 `peer` / `token` / `credential` / `identity`。
 - 不把 SSH 用户、tailnet 节点、Access token 传给 session，也不拿它们代替 `Hello` id。
@@ -92,7 +95,7 @@ link plugin
 ### D10 localhost TCP / WebSocket 是第一波，HTTP 不是
 
 - 独立的 [Go WebSocket 插件](../../link/websocket/README.zh-CN.md)负责 WSS 拨号、监听和准入。宿主的 WebSocket 实现可用于协议互通测试。
-- 参考 bridge 使用 `127.0.0.1` TCP，在交接前通过双向 TLS 验证对端。随机端口用于选择可用地址。无准入的回环 TCP 仅用于隔离测试。
+- 当前参考适配器在 `127.0.0.1` 上使用双向 TLS。bridge 可为显式开放的 TCP 行复用相同分帧、背压与关闭逻辑。拟议的裸 TCP 模式由运行环境选择，随机端口只负责寻址。
 - 纯 HTTP 请求/响应没有双向长连接和消息边界，不是 link；HTTP 只作为 WebSocket 升级或 gRPC 的承载。
 
 ### D11 组合靠 row + session + 服务名，不做跨 link 中心

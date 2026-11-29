@@ -4,6 +4,8 @@ Finalized on 2026-11-26 against rutis 0.23.0 (session protocol 5, plugin API 3).
 
 ## Boundary and framing
 
+This page describes the implemented mTLS adapter. The [link protection proposal](47-link-admission.en.md) adds explicit plain TCP, encryption-only TLS, server authentication and invitation modes, with paired configuration and interoperability cases.
+
 SSH forwarding, frp, Tailscale, Cloudflare Access, ADB and usbmuxd can all provide a byte stream. The adapter reaches and admits the peer before handing each verified stream to Go’s `tcp.Open`. The Go bridge implements #11’s wire contract and interoperates with its TypeScript reference. The bridge owns framing, backpressure, closure and one `sessions.open(far)` per stream. rutis owns Hello, identity and service lifecycle. The existing WebSocket transport keeps its native message boundaries. [Link contract](01-link-plugin-contract.en.md)
 
 A frame contains an unsigned four-byte big-endian length followed by exactly that many bytes. Lengths from zero through 16 MiB are valid. Reject larger lengths before allocating. The reader awaits `near.receive` before delivering the next frame. The writer awaits one socket write at a time with no pending send queue, so legal 4–16 MiB frames can proceed directly. The rutis 0.23 session outbound queue has its own budget. Non-Rust callers cannot configure that budget. Rust callers can set `SessionOptions::outbound_limit` in bytes.

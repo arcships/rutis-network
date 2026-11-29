@@ -2,6 +2,8 @@
 
 [中文](link-plugins.md)
 
+The current TCP plugin uses mTLS. See the [#47 proposal for the nine link plugins](../design/47-link-admission.en.md) for paired plain TCP configuration, outer tunnel trust boundaries, authentication and rotation.
+
 The plugins and examples pin rutis 0.23.0, session protocol 5 and plugin API 3. Upgrade the host and every language runtime on both endpoints together. A protocol 4 endpoint is rejected during handshake. [Migration guide](https://github.com/arcships/rutis/blob/v0.23.0/docs/migration-0.23.en.md)
 
 | Component | Responsibility |
