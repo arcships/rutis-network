@@ -89,7 +89,7 @@ func bridge(run, row context.Context, stream network.Stream, service sessions, o
 	if err := lifecycle.Check(ctx); err != nil {
 		return err
 	}
-	local, err := service.Open(ctx, far{
+	local, err := service.Open(row, far{
 		Send: func(data []byte) error {
 			writer.Lock()
 			defer writer.Unlock()
