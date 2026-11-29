@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"sync"
 
@@ -85,10 +86,16 @@ func bridge(run, row context.Context, stream network.Stream, service sessions, o
 	}()
 
 	var writer sync.Mutex
+	if err := lifecycle.Check(ctx); err != nil {
+		return err
+	}
 	local, err := service.Open(ctx, far{
 		Send: func(data []byte) error {
 			writer.Lock()
 			defer writer.Unlock()
+			if err := lifecycle.Check(ctx); err != nil {
+				return err
+			}
 			err := writeFrame(stream, data)
 			if err != nil {
 				cancel(err)
@@ -106,6 +113,9 @@ func bridge(run, row context.Context, stream network.Stream, service sessions, o
 		var payload []byte
 		payload, err = readFrame(stream)
 		if err != nil {
+			break
+		}
+		if err = lifecycle.Check(ctx); err != nil {
 			break
 		}
 		if err = local.Receive(ctx, payload); err != nil {

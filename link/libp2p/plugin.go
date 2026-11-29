@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"os"
 	"reflect"
@@ -62,6 +63,24 @@ var Plugin = rutis.Define(rutis.Plugin[config]{
 	Inject: []string{"rutis/sessions"},
 	Schema: rowSchema(),
 	Apply: func(row *rutis.Ctx, cfg config) error {
+		if cfg.CredentialService != "" {
+			if !lifecycle.Isolated(row, cfg.CredentialService) {
+				return errors.New("credentialService requires isolate")
+			}
+			var s struct {
+				Identity func(context.Context) ([]byte, error)
+			}
+			if err := row.Use(cfg.CredentialService, &s); err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(row, 10*time.Second)
+			key, err := s.Identity(ctx)
+			cancel()
+			if err != nil {
+				return errors.New("identity unavailable")
+			}
+			cfg.localKey = key
+		}
 		opts, err := cfg.parse()
 		if err != nil {
 			return err
@@ -69,7 +88,11 @@ var Plugin = rutis.Define(rutis.Plugin[config]{
 		if cfg.ControlService != "" && !isolatedService(row, cfg.ControlService) {
 			return fmt.Errorf("controlService %q requires a matching row isolate", cfg.ControlService)
 		}
-		c := &control{row: row, opts: opts}
+		life, err := lifecycle.Bind(row, cfg.LifecycleService)
+		if err != nil {
+			return err
+		}
+		c := &control{row: row, opts: opts, life: life}
 		if err := row.Use("rutis/sessions", &c.service); err != nil {
 			return err
 		}
@@ -111,6 +134,7 @@ type snapshot struct {
 }
 
 type control struct {
+	life         *lifecycle.Row
 	row          context.Context
 	opts         settings
 	service      sessions
@@ -241,12 +265,7 @@ func (c *control) run(ctx context.Context, h host.Host) error {
 		return err
 	}
 	cancel()
-	if c.opts.confirm {
-		if err := confirmStream(stream, false); err != nil {
-			stream.Reset()
-			return err
-		}
-	}
+
 	if err := ctx.Err(); err != nil {
 		stream.Reset()
 		return err
@@ -254,8 +273,28 @@ func (c *control) run(ctx context.Context, h host.Host) error {
 	return c.attach(ctx, stream)
 }
 
-func (c *control) attach(ctx context.Context, stream network.Stream) error {
+func (c *control) attach(ctx context.Context, stream network.Stream) (result error) {
+	a, err := lifecycle.Start(ctx, c.life, stream.Conn().RemotePeer().String())
+	if err != nil {
+		stream.Reset()
+		return err
+	}
+	defer func() { a.Complete(result) }()
+	stop := context.AfterFunc(a, func() { stream.Reset() })
+	defer stop()
+	if c.opts.confirm {
+		if err = confirmStream(stream, c.opts.listen != nil); err != nil {
+			stream.Reset()
+			return err
+		}
+	}
+	if err = a.Check(); err != nil {
+		stream.Reset()
+		return err
+	}
+	ctx = a
 	return bridge(ctx, c.row, stream, c.service, func() {
+		lifecycle.Attached(ctx)
 		path := "direct"
 		if _, err := stream.Conn().RemoteMultiaddr().ValueForProtocol(ma.P_CIRCUIT); err == nil {
 			path = "relay"
@@ -291,12 +330,7 @@ func (c *control) listen(ctx context.Context, h host.Host) error {
 			_ = s.Reset()
 			return
 		}
-		if c.opts.confirm {
-			if err := confirmStream(s, true); err != nil || ctx.Err() != nil {
-				s.Reset()
-				return
-			}
-		}
+
 		err := c.attach(ctx, s)
 		c.mu.Lock()
 		defer c.mu.Unlock()
