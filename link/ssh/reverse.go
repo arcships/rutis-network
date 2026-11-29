@@ -117,7 +117,7 @@ func (c *control) serveStream(ctx context.Context, stream net.Conn, identity *tl
 		return err
 	}
 	if a != nil {
-		a.Attached()
+		a.Forwarding()
 	}
 	defer local.Close()
 	stop := context.AfterFunc(ctx, func() { local.Close(); stream.Close() })

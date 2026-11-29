@@ -138,7 +138,11 @@ func (c *control) open(run context.Context, e endpoint) (done <-chan error, err 
 		if err != nil {
 			a.Complete(err)
 		} else {
-			a.Attached()
+			if c.role == dialRole {
+				a.Attached()
+			} else {
+				a.Forwarding()
+			}
 			done = a.Join(done)
 		}
 	}()
@@ -226,6 +230,9 @@ func dialStream(ctx context.Context, client *ssh.Client, e endpoint, identity *t
 }
 
 func errorCode(err error) string {
+	if errors.Is(err, lifecycle.ErrRevoked) {
+		return "revoked"
+	}
 	if errors.Is(err, io.EOF) {
 		return "connection-closed"
 	}
@@ -239,7 +246,7 @@ func errorCode(err error) string {
 
 func retryDelay(code string, backoff time.Duration) time.Duration {
 	switch code {
-	case "ssh-host-key-rejected", "ssh-forward-denied", "incompatible-ssh", "incompatible-tls":
+	case "revoked", "ssh-host-key-rejected", "ssh-forward-denied", "incompatible-ssh", "incompatible-tls":
 		return 0
 	case "invalid-credentials", "ssh-handshake-failed", "certificate-rejected":
 		return 30 * time.Second

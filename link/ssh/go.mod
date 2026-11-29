@@ -10,7 +10,7 @@ require (
 )
 
 require (
-	github.com/arcships/rutis-network/link/lifecycle v0.0.0-20261129231846-5f392e2a4a03
+	github.com/arcships/rutis-network/link/lifecycle v0.0.0-20261129233922-36646f5950ea
 	golang.org/x/sys v0.50.0 // indirect
 )
 
