@@ -2,6 +2,7 @@ import CFNetwork
 import CryptoKit
 import Foundation
 import Network
+import Security
 
 /// Pull one WebSocket message at a time. URLSession fixes its buffer ceiling at
 /// upgrade time, while RCP changes its ceiling only after authenticating READY.
@@ -13,7 +14,7 @@ final class AppleSocket: RCPBinarySocket, @unchecked Sendable {
     private var remainder = Data()
     private var limit = 128
 
-    init(_ address: URL) throws {
+    init(_ address: URL, roots: [Data] = []) throws {
         guard let url = URLComponents(url: address, resolvingAgainstBaseURL: false),
               let hostname = address.host, !hostname.isEmpty,
               url.user == nil, url.password == nil, url.fragment == nil else { throw RCPError.credential }
@@ -30,8 +31,24 @@ final class AppleSocket: RCPBinarySocket, @unchecked Sendable {
         authority = host + (url.port.map { ":\($0)" } ?? "")
         requestTarget = (url.percentEncodedPath.isEmpty ? "/" : url.percentEncodedPath) +
             (url.percentEncodedQuery.map { "?\($0)" } ?? "")
+        var parameters: NWParameters = secure ? .tls : .tcp
+        if !roots.isEmpty {
+            guard secure else { throw RCPError.credential }
+            let anchors = roots.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
+            guard anchors.count == roots.count else { throw RCPError.credential }
+            let options = NWProtocolTLS.Options()
+            sec_protocol_options_set_verify_block(options.securityProtocolOptions, { _, trust, complete in
+                let ref = sec_trust_copy_ref(trust).takeRetainedValue()
+                let ok = SecTrustSetPolicies(ref, SecPolicyCreateSSL(true, literal as CFString)) == errSecSuccess &&
+                    SecTrustSetAnchorCertificates(ref, anchors as CFArray) == errSecSuccess &&
+                    SecTrustSetAnchorCertificatesOnly(ref, true) == errSecSuccess &&
+                    SecTrustEvaluateWithError(ref, nil)
+                complete(ok)
+            }, DispatchQueue(label: "arcships.rcp.trust"))
+            parameters = NWParameters(tls: options, tcp: NWProtocolTCP.Options())
+        }
         connection = NWConnection(host: NWEndpoint.Host(literal), port: NWEndpoint.Port(rawValue: port)!,
-                                  using: secure ? .tls : .tcp)
+                                  using: parameters)
     }
 
     func upgrade() async throws {

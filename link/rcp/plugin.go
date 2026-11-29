@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"log"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 )
 
 type device struct {
+	life              *lifecycle.Row
 	serverCertificate CertificateProvider
 	cfg               config
 	provide           Provider
@@ -76,6 +78,13 @@ func (d *device) connected(ctx, row context.Context, conn *websocket.Conn, c Cre
 	return true, serveSession(ctx, row, ch, d.sessions)
 }
 
+func (d *device) authorize(a *lifecycle.Attempt, c Credentials) error {
+	grant := c.GrantID
+	if grant == "" {
+		grant = d.cfg.LinkID
+	}
+	return a.Authorize(grant, c.OnlineUntil)
+}
 func dial(ctx context.Context, address string) (*websocket.Conn, error) {
 	return dialWithRoots(ctx, address, nil)
 }
@@ -128,15 +137,26 @@ func dialWithRoots(ctx context.Context, address string, roots *x509.CertPool) (*
 
 func (d *device) runDial(ctx, row context.Context) error {
 	return d.retryDial(ctx, func() (bool, error) {
-		c, err := d.creds(ctx)
+		life := d.life
+		if life == nil {
+			life = lifecycle.New()
+		}
+		a := life.Begin(ctx)
+		defer a.Finish("closed")
+		c, err := d.creds(a)
 		if err != nil {
 			return false, err
 		}
-		conn, err := dialWithRoots(ctx, c.Address, c.WSSRoots)
+		if err = d.authorize(a, c); err != nil {
+			return false, err
+		}
+		conn, err := dialWithRoots(a, c.Address, c.WSSRoots)
 		if err != nil {
 			return false, err
 		}
-		return d.connected(ctx, row, conn, c)
+		ok, err := d.connected(a, row, conn, c)
+		a.Complete(err)
+		return ok, err
 	})
 }
 
@@ -223,18 +243,25 @@ func (d *device) listen(row *rutis.Ctx) error {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		c, err := d.creds(row)
+		life := d.life
+		if life == nil {
+			life = lifecycle.New()
+		}
+		a := life.Begin(row)
+		defer a.Finish("closed")
+		c, err := d.creds(a)
 		if errors.Is(err, ErrProviderUnavailable) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		if err != nil || c.Role != "daemon" {
+		if err != nil || c.Role != "daemon" || d.authorize(a, c) != nil {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err == nil {
-			_, err = d.connected(row, row, conn, c)
+			_, err = d.connected(a, row, conn, c)
+			a.Complete(err)
 			d.log("close", err)
 		}
 	})
@@ -293,6 +320,18 @@ func PluginWithTLS(provide Provider, serverCertificate CertificateProvider) *rut
 			return err
 		}
 		p := provide
+		if cfg.CredentialService != "" {
+			if provide != nil || cfg.CredentialFile != "" || !lifecycle.Isolated(row, cfg.CredentialService) {
+				return errors.New("credentialService requires an isolated, exclusive source")
+			}
+			var svc struct {
+				Acquire func(context.Context, string) (Credentials, error)
+			}
+			if err = row.Use(cfg.CredentialService, &svc); err != nil {
+				return err
+			}
+			p = svc.Acquire
+		}
 		if p == nil {
 			if cfg.CredentialFile == "" {
 				return errors.New("credentialFile required")
@@ -303,12 +342,43 @@ func PluginWithTLS(provide Provider, serverCertificate CertificateProvider) *rut
 		if err = row.Use("rutis/sessions", &sessions); err != nil {
 			return err
 		}
-		d := &device{cfg: cfg, provide: p, sessions: sessions}
+		life, err := lifecycle.Bind(row, cfg.LifecycleService)
+		if err != nil {
+			return err
+		}
+		d := &device{cfg: cfg, provide: p, sessions: sessions, life: life}
 		if cfg.Listen != "" {
 			d.serverCertificate = serverCertificate
+			if cfg.TLSService != "" {
+				if serverCertificate != nil || !lifecycle.Isolated(row, cfg.TLSService) {
+					return errors.New("tlsService requires an isolated exclusive certificate provider")
+				}
+				var svc struct {
+					Certificate func(context.Context, string) (struct {
+						Cert []byte `json:"cert"`
+						Key  []byte `json:"key"`
+					}, error)
+				}
+				if err := row.Use(cfg.TLSService, &svc); err != nil {
+					return err
+				}
+				d.serverCertificate = func(id string, hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+					check, cancel := context.WithTimeout(hello.Context(), handshakeTimeout)
+					defer cancel()
+					material, err := svc.Certificate(check, id)
+					if err != nil || check.Err() != nil {
+						return nil, credential
+					}
+					pair, err := tls.X509KeyPair(material.Cert, material.Key)
+					if err != nil {
+						return nil, credential
+					}
+					return &pair, nil
+				}
+			}
 			return d.listen(row)
 		}
-		if cfg.Key != "" || cfg.Cert != "" {
+		if cfg.Key != "" || cfg.Cert != "" || cfg.TLSService != "" {
 			return errors.New("TLS key pair requires listen")
 		}
 		row.Go(func(ctx context.Context) error { return d.runDial(ctx, row) })

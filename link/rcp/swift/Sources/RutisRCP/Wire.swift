@@ -8,7 +8,8 @@ public enum RCPError: String, Error, Sendable {
     case frame = "invalid-frame", size = "frame-too-large", offline = "peer-offline"
     case unavailable = "relay-unavailable", provider = "credential-provider-unavailable"
     case transport = "transport-error", restarted = "peer-restarted", peerClosed = "peer-closed"
-    case done, replaced, refused
+    case done, replaced, refused, revoked
+    case onlineExpired = "online-expired", revisionConflict = "revision-conflict"
 }
 
 public struct RCPGrant: Sendable {
@@ -16,8 +17,11 @@ public struct RCPGrant: Sendable {
     public let role: RCPRole
     let privateKey, peerKey, binding: Data
     public let expiresAt: Date
+    public let onlineUntil: Date?
+    public let wssRoots: [Data]
 
-    public init(address: URL, role: RCPRole, privateKey: Data, peerKey: Data, binding: Data, expiresAt: Date) {
+    public init(address: URL, role: RCPRole, privateKey: Data, peerKey: Data, binding: Data, expiresAt: Date, onlineUntil: Date? = nil, wssRoots: [Data] = []) {
+        self.onlineUntil = onlineUntil; self.wssRoots = wssRoots
         self.address = address
         self.role = role
         self.privateKey = privateKey
@@ -26,7 +30,9 @@ public struct RCPGrant: Sendable {
         self.expiresAt = expiresAt
     }
 
+    func checkOnline() throws { if let until = onlineUntil, until <= Date() { throw RCPError.onlineExpired } }
     func validate() throws {
+        try checkOnline()
         guard expiresAt > Date() else { throw RCPError.expired }
         guard privateKey.count == 32, peerKey.count == 32, (1...1024).contains(binding.count)
         else { throw RCPError.credential }

@@ -44,8 +44,10 @@ public actor RCPSender {
     private var closing: Task<Void, Never>?
     fileprivate var localClose: Bool { closing != nil }
     fileprivate var ended = false
+    fileprivate let onlineUntil: Date?
     fileprivate var writeFailure: RCPError?
-    init(_ tx: Direction, _ limits: RCPLimits, _ socket: any RCPBinarySocket) {
+    init(_ tx: Direction, _ limits: RCPLimits, _ socket: any RCPBinarySocket, onlineUntil: Date? = nil) {
+        self.onlineUntil = onlineUntil
         self.tx = tx; self.limits = limits; self.socket = socket
     }
 
@@ -57,6 +59,7 @@ public actor RCPSender {
         }
         if localClose && (kind == 2 || kind == 3) { return }
         guard !ended, !localClose || kind >= 4 else { throw RCPError.done }
+        if let until = onlineUntil, until <= Date() { throw RCPError.onlineExpired };try Task.checkCancellation()
         if let writeFailure { throw writeFailure }
         do {
             let frame = try tx.seal(kind, body)
@@ -144,7 +147,15 @@ public enum RCPLink {
 
     /// Serve either role on an already-upgraded socket, including a direct listener's accepted socket.
     public static func serve(_ socket: any RCPBinarySocket, grant: RCPGrant, limits: RCPLimits = .standard,
-                             open: @escaping Open) async throws {
+                             row: RCPRow? = nil, open: @escaping Open) async throws {
+        if let row {
+            defer { socket.abort() }
+            return try await row.attempt {
+                try await serve(socket, grant:grant, limits:limits) { sender in
+                    try Task.checkCancellation(); let result = try await open(sender); await row.attached(); return result
+                }
+            }
+        }
         try await withTaskCancellationHandler {
             defer { socket.abort() }
             try grant.validate()
@@ -163,7 +174,12 @@ public enum RCPLink {
                 }
                 throw reason
             }
-            let sender = RCPSender(tx, agreed, socket)
+            try grant.checkOnline();try Task.checkCancellation()
+            let expiry = grant.onlineUntil.map { until in Task {
+                do { try await Task.sleep(nanoseconds: UInt64(min(1e10,max(0,until.timeIntervalSinceNow)) * 1e9)); socket.abort() } catch {}
+            } }
+            defer { expiry?.cancel() }
+            let sender = RCPSender(tx, agreed, socket, onlineUntil: grant.onlineUntil)
             let receiver: RCPReceiver
             do { receiver = try await open(sender) }
             catch {
@@ -184,6 +200,7 @@ public enum RCPLink {
                             let (kind, data) = try rx.open(bytes)
                             switch kind {
                             case 1:
+                                try grant.checkOnline(); try Task.checkCancellation()
                                 do { try await receiver.receive(data) }
                                 catch {
                                     try Task.checkCancellation()
@@ -211,6 +228,7 @@ public enum RCPLink {
                 }
             }
             await sender.finish()
+            if let until=grant.onlineUntil, until<=Date() {outcome = .onlineExpired}
             await receiver.ended(outcome)
             try Task.checkCancellation()
             if outcome != .done { throw outcome }
@@ -218,28 +236,31 @@ public enum RCPLink {
     }
 
     /// The task owns one device. Cancelling it unloads the link and stops retries.
-    public static func run(limits: RCPLimits = .standard, provider: @Sendable () async throws -> RCPGrant,
-                           onRetry: @Sendable (RCPError, Int) -> Void = { _, _ in }, open: @escaping Open) async throws {
+    public static func run(limits: RCPLimits = .standard, provider: @escaping @Sendable () async throws -> RCPGrant,
+                           onRetry: @Sendable (RCPError, Int) -> Void = { _, _ in }, row: RCPRow? = nil, open: @escaping Open) async throws {
         var delay = 250, refreshed = false
         while true {
             try Task.checkCancellation()
             let admitted = Admission()
             do {
+                let connect: @Sendable () async throws -> Void = {
                 let grant: RCPGrant
                 do { grant = try await provider() }
                 catch let error as RCPError { throw error }
                 catch let error as URLError where error.code == .timedOut { throw RCPError.provider }
                 catch { try Task.checkCancellation(); throw RCPError.credential }
                 try grant.validate()
-                let socket = try AppleSocket(grant.address)
+                let socket = try AppleSocket(grant.address, roots:grant.wssRoots)
                 defer { socket.abort() }
                 try await withTaskCancellationHandler {
                     try await bounded(10_000, .transport, socket) { try await socket.upgrade() }
                 } onCancel: { socket.abort() }
                 try await serve(socket, grant: grant, limits: limits) { sender in
                     await admitted.mark()
-                    return try await open(sender)
+                    let result = try await open(sender); await row?.attached(); return result
                 }
+                }
+                if let row {try await row.attempt(connect)} else {try await connect()}
                 return
             } catch {
                 try Task.checkCancellation()

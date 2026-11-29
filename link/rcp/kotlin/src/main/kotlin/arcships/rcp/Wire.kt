@@ -8,6 +8,7 @@ import java.security.GeneralSecurityException
 
 enum class Role { CLIENT, DAEMON }
 enum class Reason(val code: String) {
+    REVOKED("revoked"), ONLINE_EXPIRED("online-expired"),
     CREDENTIAL("credential-rejected"), EXPIRED("credential-expired"), VERSION("version-mismatch"),
     FRAME("invalid-frame"), SIZE("frame-too-large"), OFFLINE("peer-offline"), UNAVAILABLE("relay-unavailable"),
     PROVIDER("credential-provider-unavailable"), TRANSPORT("transport-error"), RESTARTED("peer-restarted"),
@@ -18,9 +19,12 @@ internal fun fail(reason: Reason): Nothing = throw RcpException(reason)
 
 class Grant(
     val address: String, val role: Role, val privateKey: ByteArray, val peerKey: ByteArray,
-    val binding: ByteArray, val expiresAtMillis: Long
+    val binding: ByteArray, val expiresAtMillis: Long,
+    val onlineUntilMillis: Long? = null, val wssSocketFactory: javax.net.ssl.SSLSocketFactory? = null
 ) {
+    internal fun checkOnline() { if (onlineUntilMillis != null && System.currentTimeMillis() >= onlineUntilMillis) fail(Reason.ONLINE_EXPIRED) }
     internal fun validate() {
+        checkOnline()
         if (expiresAtMillis <= System.currentTimeMillis()) fail(Reason.EXPIRED)
         if (privateKey.size != 32 || peerKey.size != 32 || binding.size !in 1..1024) fail(Reason.CREDENTIAL)
     }

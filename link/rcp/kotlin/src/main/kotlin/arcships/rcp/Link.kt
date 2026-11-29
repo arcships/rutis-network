@@ -103,12 +103,14 @@ suspend fun serveRcp(socket: BinarySocket, grant: Grant, limits: Limits = Limits
             }
             fail(reason)
         }
+        val expiry = grant.onlineUntilMillis?.let { until -> CoroutineScope(currentCoroutineContext()).launch { delay((until-System.currentTimeMillis()).coerceAtLeast(0)); socket.abort() } }
         val writeLock = Mutex()
         val stopped = AtomicBoolean()
         val writeFailure = AtomicReference<Reason?>()
         val localClose = AtomicBoolean()
         val closeFinished = CompletableDeferred<Unit>()
         suspend fun send(kind: Int, body: ByteArray = byteArrayOf()) = writeLock.withLock {
+            grant.checkOnline()
             // A queued heartbeat or pong must not cancel a close still being written.
             if (localClose.get() && (kind == 2 || kind == 3)) return@withLock
             if (stopped.get() || (localClose.get() && kind < 4)) fail(Reason.DONE)
@@ -133,6 +135,7 @@ suspend fun serveRcp(socket: BinarySocket, grant: Grant, limits: Limits = Limits
         var receiver: Receiver? = null
         var reason = Reason.DONE
         try {
+            grant.checkOnline(); currentCoroutineContext().ensureActive()
             receiver = try { open(sender) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { fail(writeFailure.get() ?: Reason.REFUSED) }
@@ -146,7 +149,7 @@ suspend fun serveRcp(socket: BinarySocket, grant: Grant, limits: Limits = Limits
                         val record = keys.rx.open(data)
                         when (record.kind) {
                             1 -> try {
-                                receiver.receive(record.bytes)
+                                grant.checkOnline(); currentCoroutineContext().ensureActive(); receiver.receive(record.bytes)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Exception) {
@@ -167,13 +170,14 @@ suspend fun serveRcp(socket: BinarySocket, grant: Grant, limits: Limits = Limits
             if (!localClose.get()) { reason = writeFailure.get() ?: Reason.TRANSPORT; fail(reason) }
         } catch (e: Exception) {
             if (!localClose.get()) {
-                val received = (e as? RcpException)?.reason ?: Reason.TRANSPORT
+                val received = if(grant.onlineUntilMillis?.let { it <= System.currentTimeMillis() } == true) Reason.ONLINE_EXPIRED else (e as? RcpException)?.reason ?: Reason.TRANSPORT
                 // A heartbeat interrupted by teardown must not mask a received close record.
                 reason = if (received == Reason.TRANSPORT) writeFailure.get() ?: received else received
                 fail(reason)
             }
         } finally {
             withContext(NonCancellable) {
+                expiry?.cancelAndJoin()
                 if (localClose.get()) closeFinished.await()
                 stopped.set(true)
                 socket.abort()
@@ -198,11 +202,24 @@ internal fun endpoint(address: String): URI {
 /** Run one device until local close, terminal failure or caller cancellation. */
 suspend fun runRcp(limits: Limits = Limits(), provider: suspend () -> Grant,
                    onRetry: (Reason, Long) -> Unit = { _, _ -> }, open: suspend (Sender) -> Receiver) {
+    runManagedRcp(null,limits,provider,onRetry,open)
+}
+
+/** Dial with a host-owned device row, retaining history and revoked state across attempts. */
+suspend fun RcpRow.run(limits: Limits = Limits(), provider: suspend () -> Grant,
+    onRetry: (Reason,Long)->Unit = {_,_->}, open:suspend(Sender)->Receiver) =
+    runManagedRcp(this,limits,provider,onRetry,open)
+
+suspend fun RcpRow.serve(socket: BinarySocket, grant: Grant, limits: Limits=Limits(),open:suspend(Sender)->Receiver) {
+    try { attempt { serveRcp(socket,grant,limits) { sender -> currentCoroutineContext().ensureActive(); val receiver=open(sender);attached();receiver } } } finally {socket.abort()}
+}
+private suspend fun runManagedRcp(row:RcpRow?, limits:Limits,provider:suspend()->Grant,onRetry:(Reason,Long)->Unit,open:suspend(Sender)->Receiver){
     var backoff = 250L
     var refreshed = false
     while (true) {
         currentCoroutineContext().ensureActive()
         val reason = try {
+            val connect: suspend ()->Unit = {
             val grant = try { provider() }
             catch (e: CancellationException) { throw e }
             catch (e: RcpException) { throw e }
@@ -212,8 +229,9 @@ suspend fun runRcp(limits: Limits = Limits(), provider: suspend () -> Grant,
             dial(grant, limits) { sender ->
                 backoff = 250L
                 refreshed = false
-                open(sender)
+                currentCoroutineContext().ensureActive(); val receiver=open(sender);row?.attached();receiver
             }
+            };if(row==null) connect() else row.attempt(connect)
             return
         } catch (e: CancellationException) { currentCoroutineContext().ensureActive(); Reason.TRANSPORT }
           catch (e: RcpException) { e.reason }
