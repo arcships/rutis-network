@@ -194,8 +194,15 @@ func NewPlugin(enroll EnrollmentProvider) *rutis.Definition {
 }
 
 func (n *tailnet) dialLoop(ctx, row context.Context, sessions tcp.Sessions, host string, dial func(context.Context) (net.Conn, error)) {
+	var grant string
+	if n.tagged {
+		grant = host
+	}
 	delay := 500 * time.Millisecond
 	for ctx.Err() == nil {
+		if err := n.life.WaitAllowed(ctx, grant); err != nil {
+			return
+		}
 		life := n.life
 		if life == nil {
 			life = lifecycle.New()
@@ -205,6 +212,9 @@ func (n *tailnet) dialLoop(ctx, row context.Context, sessions tcp.Sessions, host
 		conn, err := dial(attempt)
 		cancel()
 		if err == nil {
+			if verified, ok := conn.(*verifiedConn); ok {
+				grant = string(verified.node.StableID)
+			}
 			start := time.Now()
 			err = n.peerSession(a, row, sessions, conn, host)
 			if time.Since(start) >= time.Minute {
