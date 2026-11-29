@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ type settings struct {
 	Reconnect bool   `json:"reconnect"`
 }
 type config struct {
+	LifecycleService string `json:"lifecycleService,omitempty"`
 	PairID           string `json:"pairId"`
 	Policy           string `json:"iceTransportPolicy"`
 	SignalingService string `json:"signalingService"`
@@ -38,6 +40,7 @@ type snapshot struct {
 }
 
 type control struct {
+	life                  *lifecycle.Row
 	row                   context.Context
 	signal                signaling
 	sessions              tcp.Sessions
@@ -93,16 +96,25 @@ func (c *control) run(ctx context.Context, opts settings) {
 	delay := 500 * time.Millisecond
 	for ctx.Err() == nil {
 		c.update(func(s *snapshot) { s.Phase = "pairing"; s.Route = "unknown"; s.RetryAt = "" })
-		g, err := c.acquire(ctx, opts.PairID, c.lastAttempt)
+		a, err := lifecycle.Start(ctx, c.life, opts.PairID)
+		if err != nil {
+			c.update(func(s *snapshot) { s.Phase = "failed"; s.LastError = "revoked" })
+			return
+		}
+		g, err := c.acquire(a, opts.PairID, c.lastAttempt)
 		if err == nil {
 			c.lastAttempt = g.AttemptID
 			c.update(func(s *snapshot) { s.Phase = "negotiating" })
 			started := time.Now()
-			err = c.connect(ctx, opts, g)
+			err = c.connect(a, opts, g)
 			if time.Since(started) >= time.Minute {
 				delay = 500 * time.Millisecond
 			}
 		}
+		if errors.Is(context.Cause(a), lifecycle.ErrRevoked) {
+			err = errDenied
+		}
+		a.Complete(err)
 		if ctx.Err() != nil {
 			return
 		}
@@ -250,7 +262,11 @@ func apply(row *rutis.Ctx, cfg config) error {
 	if !opts.valid() || !validService(cfg.SignalingService) || !validControl {
 		return errors.New("invalid WebRTC row configuration")
 	}
-	c := &control{row: row, instance: rand.Text(), changed: make(chan struct{})}
+	life, err := lifecycle.Bind(row, cfg.LifecycleService)
+	if err != nil {
+		return err
+	}
+	c := &control{life: life, row: row, instance: rand.Text(), changed: make(chan struct{})}
 	c.state = snapshot{settings: opts, Desired: "stopped", Phase: "stopped", Route: "unknown", Cursor: c.instance + "/0"}
 	if err := row.Use("rutis/sessions", &c.sessions); err != nil {
 		return err
@@ -279,8 +295,8 @@ var Plugin = rutis.Define(rutis.Plugin[config]{
 		"additionalProperties": false,
 		"required":             []string{"pairId", "signalingService"},
 		"properties": map[string]any{
-			"pairId":             map[string]any{"type": "string", "minLength": 1},
-			"signalingService":   map[string]any{"type": "string", "minLength": 1},
+			"pairId":           map[string]any{"type": "string", "minLength": 1},
+			"lifecycleService": map[string]any{"type": "string", "minLength": 1}, "signalingService": map[string]any{"type": "string", "minLength": 1},
 			"controlService":     map[string]any{"type": "string", "minLength": 1},
 			"iceTransportPolicy": map[string]any{"enum": []string{"all", "relay"}},
 			"autoStart":          map[string]any{"type": "boolean"},

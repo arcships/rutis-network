@@ -33,6 +33,8 @@ Install the independent Go plugin at both ends. One row listens for WSS and the 
 
 ## WebRTC browser and native connections
 
+Revoke the public `pairId` to interrupt negotiation or an active pairing. Use the Go row service or the browser's `link.lifecycle`. Call `link.unload()` when disposing the browser row. TURN renewal and route changes retain the current grant. Reauthorize and start the row to connect again. [Local controls and cursors](../../link/lifecycle/README.md)
+
 A trusted signaling provider can add an RFC 3339 `onlineUntil` timestamp to the initial pairing grant. Both Pion and the browser stop the attempt with `pairing-denied` at expiry and check the deadline before application delivery. `expiresAt` keeps its negotiation meaning. A TURN renewal can omit `onlineUntil` or repeat the original value. Grant a new attempt to establish a new session authorization.
 
 Pages can call rutis services on another page or a native host in both directions. The `go:link-webrtc` plugin and browser adapter support automatic connection, runtime controls, direct ICE paths and forced TURN. Pairing can use the application’s existing login. The example includes HTTP signaling and renews temporary TURN credentials on the existing session. [Build, configure, run and manage a link](../design/08-link-webrtc.en.md)

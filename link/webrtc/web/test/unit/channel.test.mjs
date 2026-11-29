@@ -337,3 +337,43 @@ test('a waiting browser tab leaves the established session able to renew TURN', 
   await assert.rejects(handle('a', 'acquire', renew))
   await assert.rejects(publish('a', rotation.attemptId, 'offer'))
 })
+
+test('host revocation cancels a pending pairing and a stale provider cannot mount', async () => {
+  const pending = Promise.withResolvers()
+  let opened = 0
+  const link = createWebRtcLink({
+    sessions: {
+      open() {
+        opened++
+      },
+    },
+    signaling: {
+      acquire() {
+        return pending.promise
+      },
+      receive() {
+        throw Error('unexpected')
+      },
+      publish() {
+        throw Error('unexpected')
+      },
+    },
+    config: { pairId: 'office', autoStart: false },
+  })
+  await link.start()
+  const s = await link.lifecycle.waitEvents()
+  await link.lifecycle.revoke(s.cursor.instance, 'office', s.revision)
+  pending.resolve({
+    attemptId: 'late',
+    role: 'offerer',
+    expiresAt: new Date(Date.now() + 50000).toISOString(),
+  })
+  const events = await link.lifecycle.waitEvents(s.cursor)
+  assert.equal(events.events.filter((e) => e.stage === 'ended' && e.reason === 'revoked').length, 1)
+  await link.start()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(opened, 0)
+  assert.equal(link.status().lastError, 'revoked')
+  await link.unload()
+  assert.equal((await link.lifecycle.waitEvents()).ended, true)
+})

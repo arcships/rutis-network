@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -207,6 +208,7 @@ func (w *wire) serve(row context.Context, sessions tcp.Sessions, limit int, conn
 	}
 	defer func() { w.cancel(err); end(near) }()
 	if w.authorized() == nil {
+		lifecycle.Attached(w.ctx)
 		connected()
 	}
 	for {

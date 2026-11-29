@@ -1,4 +1,5 @@
 import type { Description, Grant } from '../shared/signaling.ts'
+import { LinkRow } from '../../../../lifecycle/js/row.mjs'
 import type { LinkOptions, LinkStatus, Settings, WebRtcLink } from './types.ts'
 import { abortable, attachChannel, delay } from './channel.ts'
 
@@ -340,6 +341,8 @@ export function createWebRtcLink({ sessions, signaling, config: initial }: LinkO
     reconnect: initial.reconnect ?? true,
   }
   validate(config)
+  const history = new LinkRow()
+  let unloaded = false
   const instance = crypto.randomUUID()
   let revision = 0,
     after: string | null = null,
@@ -366,12 +369,15 @@ export function createWebRtcLink({ sessions, signaling, config: initial }: LinkO
     commands = result.catch(() => {})
     return result
   }
-  async function run(signal: AbortSignal) {
+  async function run(parent: AbortSignal) {
     let backoff = 500
-    while (!signal.aborted) {
+    while (!parent.aborted) {
+      const attempt = history.begin(parent, config.pairId),
+        signal = attempt.signal
       const started = Date.now()
       update({ phase: 'pairing', route: 'unknown', retryAt: undefined })
       try {
+        signal.throwIfAborted()
         let grant
         while (!grant) {
           grant = await signalCall(
@@ -389,9 +395,20 @@ export function createWebRtcLink({ sessions, signaling, config: initial }: LinkO
           throw Error('invalid-grant')
         after = grant.attemptId
         update({ phase: 'negotiating' })
-        await connect({ signaling, sessions }, config, grant, signal, update)
+        await connect({ signaling, sessions }, config, grant, signal, (patch) => {
+          if (patch.phase === 'connected') attempt.attached()
+          update(patch)
+        })
+        attempt.finish()
       } catch (error) {
-        if (signal.aborted) return
+        attempt.finish(
+          error instanceof Error && codes.has(error.message) ? error.message : 'connection-failed',
+        )
+        if (signal.aborted) {
+          if (!parent.aborted)
+            update({ phase: 'failed', route: 'unknown', lastError: signal.reason?.message ?? 'stopped' })
+          return
+        }
         const code = error instanceof Error && codes.has(error.message) ? error.message : 'connection-failed'
         if (fatal.has(code) || !config.reconnect) {
           update({ phase: 'failed', route: 'unknown', lastError: code })
@@ -415,11 +432,18 @@ export function createWebRtcLink({ sessions, signaling, config: initial }: LinkO
     await worker
   }
   function launch() {
+    if (unloaded) throw Error('unloaded')
     lifetime = new AbortController()
     update({ ...config, desired: 'running', retryCount: 0, lastError: undefined, retryAt: undefined })
     worker = run(lifetime.signal)
   }
   const api: WebRtcLink = {
+    lifecycle: history.control,
+    async unload() {
+      unloaded = true
+      await api.stop()
+      await history.end()
+    },
     status: () => ({ ...state }),
     async waitForChange(cursor: string, signal?: AbortSignal) {
       if (cursor === state.cursor) await (signal ? abortable(changed.promise, signal) : changed.promise)
