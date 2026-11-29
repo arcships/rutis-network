@@ -40,7 +40,23 @@ func readSecret(path string) (string, error) {
 	return value, nil
 }
 
-func (p profile) readCredentials() (string, string, error) {
+func validSecret(value string) bool {
+	return len(value) > 0 && len(value) <= 16<<10 && strings.TrimSpace(value) == value && !strings.ContainsAny(value, "\r\n\x00")
+}
+
+func (c *control) accessCredentials(ctx context.Context, p profile) (string, string, error) {
+	if p.CredentialRef != "" {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		id, secret, err := c.cfg.providers.AccessToken(ctx, p.CredentialRef, p.Hostname)
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		if err != nil || !validSecret(id) || !validSecret(secret) {
+			return "", "", errors.New("invalid-credentials")
+		}
+		return id, secret, nil
+	}
 	id, err := readSecret(p.ClientIDFile)
 	if err != nil {
 		return "", "", err
@@ -205,7 +221,7 @@ func (c *control) forward(ctx context.Context, listener net.Listener, binary str
 
 func (c *control) stream(ctx context.Context, conn net.Conn, binary string, p profile) error {
 	defer conn.Close()
-	id, secret, err := p.readCredentials()
+	id, secret, err := c.accessCredentials(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -335,19 +351,34 @@ func (c *control) monitorConnector(ctx context.Context, logs io.Reader, port int
 func connectorCommand(ctx context.Context, binary, tokenFile string, metricsPort int) *exec.Cmd {
 	// An explicit empty config disables cloudflared's default YAML lookup. A
 	// token in that YAML would otherwise take precedence over --token-file.
-	return command(ctx, binary, "tunnel", "--config=", "--no-autoupdate", "--metrics", loopback(metricsPort),
-		"run", "--token-file", tokenFile)
+	args := []string{"tunnel", "--config=", "--no-autoupdate", "--metrics", loopback(metricsPort), "run"}
+	if tokenFile != "" {
+		args = append(args, "--token-file", tokenFile)
+	}
+	return command(ctx, binary, args...)
 }
 
 func (c *control) runConnector(ctx context.Context, binary string) error {
-	if _, err := readSecret(c.cfg.TunnelTokenFile); err != nil {
-		return err
-	}
 	metricsPort := 0
 	if c.cfg.MetricsPort != nil {
 		metricsPort = *c.cfg.MetricsPort
 	}
 	cmd := connectorCommand(ctx, binary, c.cfg.TunnelTokenFile, metricsPort)
+	if c.cfg.CredentialRef != "" {
+		acquire, cancel := context.WithTimeout(ctx, 10*time.Second)
+		token, err := c.cfg.providers.TunnelToken(acquire, c.cfg.CredentialRef)
+		acquireErr := acquire.Err()
+		cancel()
+		if acquireErr != nil {
+			return acquireErr
+		}
+		if err != nil || !validSecret(token) {
+			return errors.New("invalid-credentials")
+		}
+		cmd.Env = append(cmd.Env, "TUNNEL_TOKEN="+token)
+	} else if _, err := readSecret(c.cfg.TunnelTokenFile); err != nil {
+		return err
+	}
 	var logs io.ReadCloser
 	if c.cfg.MetricsPort != nil {
 		var err error

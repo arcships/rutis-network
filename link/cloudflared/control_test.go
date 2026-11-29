@@ -2,6 +2,7 @@ package cloudflared
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -31,12 +32,17 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		case "tunnel":
 			args := os.Args[2:]
-			if len(args) != 7 || args[0] != "--config=" || args[1] != "--no-autoupdate" || args[2] != "--metrics" || args[4] != "run" || args[5] != "--token-file" ||
-				os.Getenv("TUNNEL_TOKEN") != "" || os.Getenv("TUNNEL_SERVICE_TOKEN_SECRET") != "" {
+			if len(args) < 5 || args[0] != "--config=" || args[1] != "--no-autoupdate" || args[2] != "--metrics" || args[4] != "run" || os.Getenv("TUNNEL_SERVICE_TOKEN_SECRET") != "" || os.Getenv("TUNNEL_SERVICE_TOKEN_ID") != "" {
 				os.Exit(2)
 			}
-			data, _ := os.ReadFile(args[6])
-			if string(data) != "fixture-token" {
+			token := os.Getenv("TUNNEL_TOKEN")
+			if len(args) == 7 && args[5] == "--token-file" && token == "" {
+				data, _ := os.ReadFile(args[6])
+				token = string(data)
+			} else if len(args) != 5 {
+				os.Exit(2)
+			}
+			if token != "fixture-token" {
 				os.Exit(3)
 			}
 			id := fmt.Sprintf("00000000-0000-4000-8000-%012x", os.Getpid())
@@ -57,6 +63,69 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(m.Run())
+}
+
+func TestScopedCredentialProviders(t *testing.T) {
+	cfg := dialConfig(t)
+	p := cfg.Profiles[cfg.Profile]
+	p.ClientIDFile, p.ClientSecretFile = "", ""
+	p.CredentialRef = "access"
+	cfg.Profiles[cfg.Profile] = p
+	if cfg.validate() == nil {
+		t.Fatal("missing provider accepted")
+	}
+	calls := 0
+	cfg.providers.AccessToken = func(ctx context.Context, ref, host string) (string, string, error) {
+		if ref != "access" || host != p.Hostname {
+			t.Fatal("incorrect Access scope")
+		}
+		calls++
+		if calls == 2 {
+			return "", "", fmt.Errorf("sensitive details")
+		}
+		return "fixture-id", "fixture-secret", nil
+	}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	c := newControl(t.Context(), cfg, nil)
+	id, secret, err := c.accessCredentials(t.Context(), p)
+	if err != nil || id != "fixture-id" || secret != "fixture-secret" {
+		t.Fatal("failed to acquire Access credential")
+	}
+	if _, _, err = c.accessCredentials(t.Context(), p); err == nil || err.Error() != "invalid-credentials" {
+		t.Fatal("provider diagnostic escaped")
+	}
+	connector := connectorCommand(t.Context(), "cloudflared", "", 0)
+	for _, arg := range connector.Args {
+		if arg == "--token-file" {
+			t.Fatal("provided token fell back to a file")
+		}
+	}
+}
+
+func TestProvidedTunnelTokenReachesOnlyConnectorChild(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := reservePort(t)
+	cfg := config{Role: "connector", Binary: binary, CredentialRef: "office", MetricsPort: &port}
+	cfg.providers.TunnelToken = func(ctx context.Context, ref string) (string, error) {
+		if ref != "office" {
+			return "", errors.New("wrong ref")
+		}
+		return "fixture-token", nil
+	}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	c := newControl(t.Context(), cfg, nil)
+	defer c.Stop()
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, c, func(s snapshot) bool { return s.EdgeReady != nil && *s.EdgeReady })
 }
 
 func fixture(t *testing.T, name, value string) string {

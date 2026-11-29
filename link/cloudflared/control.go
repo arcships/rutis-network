@@ -190,8 +190,6 @@ func (c *control) stop(ctx context.Context) error {
 func (c *control) Stop() error { return c.stop(c.row) }
 
 func (c *control) Configure(patch map[string]any) error {
-	c.commands.Lock()
-	defer c.commands.Unlock()
 	if err := c.row.Err(); err != nil {
 		return err
 	}
@@ -200,12 +198,20 @@ func (c *control) Configure(patch map[string]any) error {
 	if c.cfg.Role != "dial" || len(patch) != 1 || !ok || !exists {
 		return errors.New("configure requires a declared dial profile")
 	}
+	if c.Status().Profile == name {
+		return nil
+	}
+	if _, _, err := c.accessCredentials(c.row, target); err != nil {
+		return err
+	}
+	c.commands.Lock()
+	defer c.commands.Unlock()
+	if err := c.row.Err(); err != nil {
+		return err
+	}
 	s := c.Status()
 	if s.Profile == name {
 		return nil
-	}
-	if _, _, err := target.readCredentials(); err != nil {
-		return err
 	}
 	if err := c.join(c.row); err != nil {
 		return err
