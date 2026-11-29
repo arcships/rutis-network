@@ -24,6 +24,7 @@ import (
 )
 
 type config struct {
+	Anonymous bool   `json:"anonymous,omitempty"`
 	Address   string `json:"address"`
 	TokenFile string `json:"tokenFile"`
 	CA        string `json:"ca,omitempty"`
@@ -35,11 +36,21 @@ var bearer = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
 
 func (c config) endpoint() (*url.URL, string, error) {
 	u, err := url.Parse(c.Address)
-	if err != nil || u.Scheme != "wss" || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(c.Address, "#") {
-		return nil, "", errors.New("address requires a wss URL with a host and optional path")
+	expected := "wss"
+	if c.Anonymous {
+		expected = "ws"
+	}
+	if err != nil || u.Scheme != expected || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(c.Address, "#") {
+		return nil, "", fmt.Errorf("address requires a %s URL with a host and optional path", expected)
 	}
 	if u.Path == "" {
 		u.Path = "/"
+	}
+	if c.Anonymous {
+		if c.TokenFile != "" || c.CA != "" || c.Cert != "" || c.Key != "" {
+			return nil, "", errors.New("anonymous ws excludes token and TLS settings")
+		}
+		return u, "", nil
 	}
 	data, err := os.ReadFile(c.TokenFile)
 	if err != nil {
@@ -62,10 +73,15 @@ func schema(listen bool) map[string]any {
 	} else {
 		props["ca"] = text
 	}
-	return map[string]any{"type": "object", "required": required, "properties": props, "additionalProperties": false}
+	props["anonymous"] = map[string]any{"type": "boolean"}
+	return map[string]any{"type": "object", "properties": props, "additionalProperties": false, "oneOf": []map[string]any{
+		{"required": required, "properties": map[string]any{"anonymous": map[string]any{"const": false}}},
+		{"required": []string{"address", "anonymous"}, "properties": map[string]any{"anonymous": map[string]any{"const": true}, "tokenFile": false, "ca": false, "cert": false, "key": false}},
+	}}
 }
 
 type listener struct {
+	anonymous    bool
 	path         string
 	tokenSum     [sha256.Size]byte
 	sessions     tcp.Sessions
@@ -80,11 +96,13 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	scheme, value, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	sum := sha256.Sum256([]byte(strings.TrimLeft(value, " ")))
-	if !ok || !strings.EqualFold(scheme, "Bearer") || len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(sum[:], l.tokenSum[:]) != 1 {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
+	if !l.anonymous {
+		scheme, value, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		sum := sha256.Sum256([]byte(strings.TrimLeft(value, " ")))
+		if !ok || !strings.EqualFold(scheme, "Bearer") || len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(sum[:], l.tokenSum[:]) != 1 {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 	}
 	// Gorilla reads the first field line for both parsing and negotiation.
 	if offers := r.Header.Values("Sec-WebSocket-Protocol"); len(offers) > 1 {
@@ -122,9 +140,13 @@ var Listen = rutis.Define(rutis.Plugin[config]{
 		if cfg.CA != "" {
 			return errors.New("ca is a dial setting")
 		}
-		cert, err := tls.LoadX509KeyPair(cfg.Cert, cfg.Key)
-		if err != nil {
-			return err
+		var identity *tls.Config
+		if !cfg.Anonymous {
+			cert, err := tls.LoadX509KeyPair(cfg.Cert, cfg.Key)
+			if err != nil {
+				return err
+			}
+			identity = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}}
 		}
 		var sessions tcp.Sessions
 		if err = row.Use("rutis/sessions", &sessions); err != nil {
@@ -133,24 +155,29 @@ var Listen = rutis.Define(rutis.Plugin[config]{
 		port := u.Port()
 		if port == "" {
 			port = "443"
+			if cfg.Anonymous {
+				port = "80"
+			}
 		}
 		socket, err := net.Listen("tcp", net.JoinHostPort(u.Hostname(), port))
 		if err != nil {
 			return err
 		}
 		ctx, cancel := context.WithCancel(row)
-		l := &listener{path: u.EscapedPath(), tokenSum: sha256.Sum256([]byte(token)), sessions: sessions, ctx: ctx, row: row, pingInterval: pingInterval}
+		l := &listener{anonymous: cfg.Anonymous, path: u.EscapedPath(), tokenSum: sha256.Sum256([]byte(token)), sessions: sessions, ctx: ctx, row: row, pingInterval: pingInterval}
 		server := &http.Server{
-			Handler: l,
-			TLSConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert},
-				NextProtos: []string{"http/1.1"},
-			},
+			Handler:           l,
+			TLSConfig:         identity,
 			ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
 		}
 		row.Go(func(context.Context) error {
 			stop := context.AfterFunc(ctx, func() { _ = server.Close() })
-			err := server.ServeTLS(socket, "", "")
+			var err error
+			if cfg.Anonymous {
+				err = server.Serve(socket)
+			} else {
+				err = server.ServeTLS(socket, "", "")
+			}
 			stop()
 			cancel()
 			_ = server.Close()
@@ -194,7 +221,14 @@ func dial(ctx context.Context, address, token string, tlsConfig *tls.Config) (*w
 		}
 		return raw, err
 	}
-	conn, resp, err := dialer.DialContext(ctx, address, http.Header{"Authorization": {"Bearer " + token}})
+	var header http.Header
+	if token != "" {
+		if !strings.HasPrefix(address, "wss://") {
+			return nil, 0, errors.New("bearer requires wss")
+		}
+		header = http.Header{"Authorization": {"Bearer " + token}}
+	}
+	conn, resp, err := dialer.DialContext(ctx, address, header)
 	if stopClose != nil {
 		stopClose()
 	}

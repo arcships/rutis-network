@@ -21,6 +21,8 @@ Use RCP when both devices pin each other’s public keys and session traffic mus
 
 ## Go WebSocket
 
+For an anonymous plaintext endpoint, configure both rows with `{"address":"ws://127.0.0.1:7443/rutis","anonymous":true}`. Any reachable peer offering `rutis.5` can compete for the listener's single slot. The dialer sends no bearer. Ping/Pong and session framing still apply. Set the address and host service isolation for the intended audience.
+
 Install the independent Go plugin at both ends. One row listens for WSS and the other verifies its certificate and dials using the pair’s token. The built-in host transport is a wire interoperability reference. [WSS configuration and bidirectional RPC test](../../link/websocket/README.md)
 
 ## Go Tailscale
