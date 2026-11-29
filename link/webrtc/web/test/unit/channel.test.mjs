@@ -128,6 +128,33 @@ test('stopping a pending pairing ignores late replies; denial fails before sessi
   await link.stop()
 })
 
+test('partial dates and invalid calendar days cannot extend online authorization', async () => {
+  for (const onlineUntil of ['2099', '2099-02-31T12:00:00Z']) {
+    const link = createWebRtcLink({
+      config: { pairId: 'one', reconnect: false },
+      sessions: {
+        open() {
+          assert.fail('unexpected session')
+        },
+      },
+      signaling: {
+        acquire: async () => ({
+          attemptId: 'new',
+          role: 'offerer',
+          expiresAt: new Date(Date.now() + 60000).toISOString(),
+          onlineUntil,
+        }),
+        publish() {},
+        receive() {},
+      },
+    })
+    await link.start()
+    while (link.status().phase !== 'failed') await link.waitForChange(link.status().cursor)
+    assert.equal(link.status().lastError, 'invalid-grant')
+    await link.stop()
+  }
+})
+
 test('expired online authorization fences a resumed channel before mount', async () => {
   const life = new AbortController()
   const wire = attachChannel({ readyState: 'open', bufferedAmount: 0 }, life, Date.now() - 1)

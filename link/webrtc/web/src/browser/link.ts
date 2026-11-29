@@ -73,6 +73,24 @@ function serversFor(grant: Grant, policy: RTCIceTransportPolicy) {
   return iceServers
 }
 
+function onlineDeadline(value: string | undefined) {
+  if (value == null) return Infinity
+  // Date.parse accepts partial dates and rolls invalid calendar days forward.
+  const match =
+    typeof value === 'string' &&
+    /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.exec(value)
+  if (!match) throw Error('invalid-grant')
+  const time = Date.parse(value)
+  const wall = new Date(match[1] + 'Z')
+  if (
+    !Number.isFinite(time) ||
+    !Number.isFinite(wall.getTime()) ||
+    wall.toISOString().slice(0, 19) !== match[1]
+  )
+    throw Error('invalid-grant')
+  return time
+}
+
 async function connect(
   { signaling, sessions }: Pick<LinkOptions, 'signaling' | 'sessions'>,
   config: Settings,
@@ -83,8 +101,7 @@ async function connect(
   const expiry = Date.parse(grant.expiresAt)
   const remaining = expiry - Date.now()
   if (!(remaining > 0)) throw Error('invalid-grant')
-  const onlineUntil = grant.onlineUntil == null ? Infinity : Date.parse(grant.onlineUntil)
-  if (Number.isNaN(onlineUntil)) throw Error('invalid-grant')
+  const onlineUntil = onlineDeadline(grant.onlineUntil)
   if (Date.now() >= onlineUntil) throw Error('pairing-denied')
   const pc = new RTCPeerConnection({
     iceServers: serversFor(grant, config.iceTransportPolicy),
