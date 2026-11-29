@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"net"
 	"net/http"
@@ -219,8 +220,18 @@ func (c *control) forward(ctx context.Context, listener net.Listener, binary str
 	}
 }
 
-func (c *control) stream(ctx context.Context, conn net.Conn, binary string, p profile) error {
+func (c *control) stream(ctx context.Context, conn net.Conn, binary string, p profile) (result error) {
 	defer conn.Close()
+	grant := p.CredentialRef
+	if grant == "" {
+		grant = p.Hostname
+	}
+	a, err := lifecycle.Start(ctx, c.life, grant)
+	if err != nil {
+		return err
+	}
+	ctx = a
+	defer func() { a.Complete(result) }()
 	id, secret, err := c.accessCredentials(ctx, p)
 	if err != nil {
 		return err
@@ -239,9 +250,13 @@ func (c *control) stream(ctx context.Context, conn net.Conn, binary string, p pr
 		return errors.New("pipe-failed")
 	}
 	defer output.Close()
+	if err := a.Check(); err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
 		return errors.New("child-start-failed")
 	}
+	a.Attached()
 	c.update(func(s *snapshot) { s.Process = "running" })
 	// The first EOF closes the whole link, including the other copy operation.
 	finish := sync.OnceFunc(func() {
@@ -358,7 +373,17 @@ func connectorCommand(ctx context.Context, binary, tokenFile string, metricsPort
 	return command(ctx, binary, args...)
 }
 
-func (c *control) runConnector(ctx context.Context, binary string) error {
+func (c *control) runConnector(ctx context.Context, binary string) (resultErr error) {
+	grant := c.cfg.CredentialRef
+	if grant == "" {
+		grant = "connector"
+	}
+	a, err := lifecycle.Start(ctx, c.life, grant)
+	if err != nil {
+		return err
+	}
+	ctx = a
+	defer func() { a.Complete(resultErr) }()
 	metricsPort := 0
 	if c.cfg.MetricsPort != nil {
 		metricsPort = *c.cfg.MetricsPort
@@ -386,9 +411,13 @@ func (c *control) runConnector(ctx context.Context, binary string) error {
 			return errors.New("pipe-failed")
 		}
 	}
+	if err := a.Check(); err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
 		return errors.New("child-start-failed")
 	}
+	a.Attached()
 	c.update(func(s *snapshot) { s.Phase, s.Process, s.RetryAt, s.LastError = "running", "running", "", "" })
 	result := errors.New("connector-exited")
 	if logs != nil {

@@ -173,6 +173,8 @@ let view = ctx.plugin(Session::new(admitted_channel));
 
 ## rutis 0.23 的 Cloudflare Tunnel
 
+独立运行可指定 `credentialService`。connector 调用 `tunnelToken(ref)`，Access 调用 `accessToken(ref, hostname)` 获取 `{id, secret}`。按 `credentialRef` 撤销会中断对应子进程；文件模式的公开标识为 `connector` 或目标 hostname。外层进程退出与内层会话分别记录。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
+
 Go 嵌入方可注册 `cloudflared.NewPlugin(CredentialProviders{…})`。connector 行可用 `credentialRef` 调用 `TunnelToken(ctx, ref)`；Access profile 可用自己的 `credentialRef` 调用 `AccessToken(ctx, ref, hostname)`。每个来源选择引用或文件。每个新子进程从宿主取得当时的值，只接收本角色的环境变量。停止再启动对应行，可轮换已运行子进程的凭据。
 
 用 Go 1.24 或更新版本构建 `go:link-cloudflared`，在两端安装官方 `cloudflared`。源站 connector 行从文件读取命名隧道 token，拨号行用服务令牌文件建立本地 Access TCP 转发。可以使用宿主内置 WebSocket 行互连，或接入 #16 的 TCP 行使用端到端 mTLS。在管理服务及本地调用方所在行设置相同的隔离作用域。[两端配置与 Go 服务调用示例](../design/05-cloudflare-plugin-control.md)

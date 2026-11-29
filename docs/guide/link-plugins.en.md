@@ -173,6 +173,8 @@ The rutis close reasons are `done`, `replaced` and `rejected` with a reason. TCP
 
 ## Cloudflare Tunnel for rutis 0.23
 
+The standalone row accepts a `credentialService`. Connectors call `tunnelToken(ref)` and Access calls `accessToken(ref, hostname)` for `{id, secret}`. Revoke a `credentialRef` to interrupt its child processes. File-backed roles use `connector` or the target hostname. The outer row tracks children and the inner row tracks its sessions. [Local controls and cursors](../../link/lifecycle/README.md)
+
 Embedders register `cloudflared.NewPlugin(CredentialProviders{…})`. A connector row can specify `credentialRef` for `TunnelToken(ctx, ref)`. An Access profile can specify its own `credentialRef` for `AccessToken(ctx, ref, hostname)`. Choose the reference or credential files for each source. The next child acquires current values and receives only its role's environment variables. To rotate an already-running child, stop and start its row.
 
 Build `go:link-cloudflared` with Go 1.24 or later and install the official `cloudflared` executable on each host. One connector row uses a named tunnel token file, and one dial row runs a local Access TCP forwarder with service token files. The built-in WebSocket rows can connect across that forwarder. The optional #16 TCP rows add end-to-end mTLS. Isolate each management service on its row and its local caller. [Two-host configuration and Go service example](../design/05-cloudflare-plugin-control.en.md)

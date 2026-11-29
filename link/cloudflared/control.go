@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"os"
 	"strconv"
 	"sync"
@@ -44,9 +45,10 @@ type snapshot struct {
 }
 
 type control struct {
-	row context.Context
-	cfg config
-	tcp *tcpControl
+	life *lifecycle.Row
+	row  context.Context
+	cfg  config
+	tcp  *tcpControl
 
 	commands sync.Mutex
 	cancel   context.CancelFunc

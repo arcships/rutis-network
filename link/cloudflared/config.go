@@ -4,6 +4,7 @@ package cloudflared
 import (
 	"context"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"regexp"
 	"strings"
 
@@ -17,6 +18,10 @@ type CredentialProviders struct {
 	AccessToken func(context.Context, string, string) (id, secret string, err error)
 }
 
+type accessToken struct {
+	ID     string `json:"id"`
+	Secret string `json:"secret"`
+}
 type profile struct {
 	CredentialRef    string `json:"credentialRef,omitempty"`
 	Hostname         string `json:"hostname"`
@@ -26,19 +31,21 @@ type profile struct {
 }
 
 type config struct {
-	providers       CredentialProviders
-	CredentialRef   string             `json:"credentialRef,omitempty"`
-	Role            string             `json:"role"`
-	Binary          string             `json:"binary"`
-	ControlService  string             `json:"controlService"`
-	TCPService      string             `json:"tcpService"`
-	AutoStart       *bool              `json:"autoStart"`
-	ForwardPort     *int               `json:"forwardPort"`
-	OriginPort      *int               `json:"originPort"`
-	MetricsPort     *int               `json:"metricsPort"`
-	TunnelTokenFile string             `json:"tunnelTokenFile"`
-	Profile         string             `json:"profile"`
-	Profiles        map[string]profile `json:"profiles"`
+	LifecycleService  string `json:"lifecycleService,omitempty"`
+	CredentialService string `json:"credentialService,omitempty"`
+	providers         CredentialProviders
+	CredentialRef     string             `json:"credentialRef,omitempty"`
+	Role              string             `json:"role"`
+	Binary            string             `json:"binary"`
+	ControlService    string             `json:"controlService"`
+	TCPService        string             `json:"tcpService"`
+	AutoStart         *bool              `json:"autoStart"`
+	ForwardPort       *int               `json:"forwardPort"`
+	OriginPort        *int               `json:"originPort"`
+	MetricsPort       *int               `json:"metricsPort"`
+	TunnelTokenFile   string             `json:"tunnelTokenFile"`
+	Profile           string             `json:"profile"`
+	Profiles          map[string]profile `json:"profiles"`
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
@@ -125,8 +132,8 @@ func configSchema() map[string]any {
 	return map[string]any{
 		"type": "object", "required": []string{"role"}, "additionalProperties": false,
 		"properties": map[string]any{
-			"role":   map[string]any{"enum": []string{"dial", "connector"}},
-			"binary": text, "controlService": text, "tcpService": text, "autoStart": map[string]any{"type": "boolean"},
+			"role":              map[string]any{"enum": []string{"dial", "connector"}},
+			"credentialService": text, "lifecycleService": text, "binary": text, "controlService": text, "tcpService": text, "autoStart": map[string]any{"type": "boolean"},
 			"forwardPort": map[string]any{"type": "integer", "minimum": 0, "maximum": 65535},
 			"originPort":  port, "metricsPort": port, "tunnelTokenFile": text, "credentialRef": text, "profile": text,
 			"profiles": map[string]any{"type": "object", "additionalProperties": profile},
@@ -143,6 +150,32 @@ func NewPlugin(providers CredentialProviders) *rutis.Definition {
 		Name: "link-cloudflared", Schema: configSchema(),
 		Apply: func(row *rutis.Ctx, cfg config) error {
 			cfg.providers = providers
+			if cfg.CredentialService != "" {
+				if !lifecycle.Isolated(row, cfg.CredentialService) {
+					return errors.New("credentialService requires isolate")
+				}
+				if cfg.Role == "connector" {
+					var s struct {
+						TunnelToken func(context.Context, string) (string, error)
+					}
+					if err := row.Use(cfg.CredentialService, &s); err != nil {
+						return err
+					}
+					cfg.providers.TunnelToken = s.TunnelToken
+				} else {
+					var s struct {
+						AccessToken func(context.Context, string, string) (accessToken, error)
+					}
+					if err := row.Use(cfg.CredentialService, &s); err != nil {
+						return err
+					}
+					cfg.providers.AccessToken = func(ctx context.Context, ref, host string) (string, string, error) {
+						v, e := s.AccessToken(ctx, ref, host)
+						return v.ID, v.Secret, e
+					}
+				}
+			}
+
 			if err := cfg.validate(); err != nil {
 				return err
 			}
@@ -153,7 +186,12 @@ func NewPlugin(providers CredentialProviders) *rutis.Definition {
 					return err
 				}
 			}
+			life, err := lifecycle.Bind(row, cfg.LifecycleService)
+			if err != nil {
+				return err
+			}
 			c := newControl(row, cfg, tcp)
+			c.life = life
 			row.Effect(func(ctx context.Context) error { return c.stop(ctx) })
 			if cfg.ControlService != "" {
 				row.Provide(cfg.ControlService, c)
