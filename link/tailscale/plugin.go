@@ -95,71 +95,77 @@ func (c config) endpoint() (host string, port uint16, err error) {
 	return host, uint16(p), nil
 }
 
-var Plugin = rutis.Define(rutis.Plugin[config]{
-	Name:   "link-tailscale",
-	Inject: []string{"rutis/sessions"},
-	Apply: func(row *rutis.Ctx, cfg config) error {
-		host, port, err := cfg.endpoint()
-		if err != nil {
-			return err
-		}
-		var sessions tcp.Sessions
-		if err := row.Use("rutis/sessions", &sessions); err != nil {
-			return err
-		}
-		startup, endStartup := context.WithTimeout(row, 30*time.Second)
-		defer endStartup()
-		n, err := openNetwork(startup, cfg.TSNet)
-		if err != nil {
-			return err
-		}
+var Plugin = NewPlugin(nil)
 
-		ctx, cancel := context.WithCancel(row)
-		var workers sync.WaitGroup
-		row.Effect(func(context.Context) error {
-			cancel()
-			workers.Wait()
-			if n.close != nil {
-				return n.close()
+// NewPlugin lets an embedding host select enrollment credentials and storage
+// for its tsnet rows. System-daemon rows never invoke enroll.
+func NewPlugin(enroll EnrollmentProvider) *rutis.Definition {
+	return rutis.Define(rutis.Plugin[config]{
+		Name:   "link-tailscale",
+		Inject: []string{"rutis/sessions"},
+		Apply: func(row *rutis.Ctx, cfg config) error {
+			host, port, err := cfg.endpoint()
+			if err != nil {
+				return err
 			}
-			return nil
-		})
-		if cfg.Discover != nil {
-			workers.Go(func() { n.runTagged(ctx, sessions, cfg.Discover.Tag, port, nil) })
-			return nil
-		}
-		s, err := n.status(startup)
-		if err != nil {
-			return err
-		}
-		if cfg.Dial != "" {
-			workers.Go(func() {
-				n.dialLoop(ctx, ctx, sessions, host, func(attempt context.Context) (net.Conn, error) {
-					return n.dial(attempt, host, port)
-				})
+			var sessions tcp.Sessions
+			if err := row.Use("rutis/sessions", &sessions); err != nil {
+				return err
+			}
+			startup, endStartup := context.WithTimeout(row, 30*time.Second)
+			defer endStartup()
+			n, err := openNetwork(startup, cfg.TSNet, enroll)
+			if err != nil {
+				return err
+			}
+
+			ctx, cancel := context.WithCancel(row)
+			var workers sync.WaitGroup
+			row.Effect(func(context.Context) error {
+				cancel()
+				workers.Wait()
+				if n.close != nil {
+					return n.close()
+				}
+				return nil
 			})
-			return nil
-		}
-		ip := s.TailscaleIPs[0]
-		if host != "" {
-			ip, err = netip.ParseAddr(host)
-			if err != nil || !slices.Contains(s.TailscaleIPs, ip) {
-				return errors.New("listen address must belong to this Tailscale node")
+			if cfg.Discover != nil {
+				workers.Go(func() { n.runTagged(ctx, sessions, cfg.Discover.Tag, port, nil) })
+				return nil
 			}
-		}
-		listener, err := n.listen(startup, "tcp", netip.AddrPortFrom(ip, port).String())
-		if err != nil {
-			return fmt.Errorf("tailnet-listen: %w", err)
-		}
-		fmt.Fprintln(os.Stderr, "link/tailscale listening", listener.Addr())
-		if cfg.AllowTag != "" {
-			workers.Go(func() { n.runTagged(ctx, sessions, cfg.AllowTag, port, listener) })
-		} else {
-			workers.Go(func() { n.accept(ctx, sessions, listener, cfg.AllowPeer) })
-		}
-		return nil
-	},
-})
+			s, err := n.status(startup)
+			if err != nil {
+				return err
+			}
+			if cfg.Dial != "" {
+				workers.Go(func() {
+					n.dialLoop(ctx, ctx, sessions, host, func(attempt context.Context) (net.Conn, error) {
+						return n.dial(attempt, host, port)
+					})
+				})
+				return nil
+			}
+			ip := s.TailscaleIPs[0]
+			if host != "" {
+				ip, err = netip.ParseAddr(host)
+				if err != nil || !slices.Contains(s.TailscaleIPs, ip) {
+					return errors.New("listen address must belong to this Tailscale node")
+				}
+			}
+			listener, err := n.listen(startup, "tcp", netip.AddrPortFrom(ip, port).String())
+			if err != nil {
+				return fmt.Errorf("tailnet-listen: %w", err)
+			}
+			fmt.Fprintln(os.Stderr, "link/tailscale listening", listener.Addr())
+			if cfg.AllowTag != "" {
+				workers.Go(func() { n.runTagged(ctx, sessions, cfg.AllowTag, port, listener) })
+			} else {
+				workers.Go(func() { n.accept(ctx, sessions, listener, cfg.AllowPeer) })
+			}
+			return nil
+		},
+	})
+}
 
 func (n *tailnet) dialLoop(ctx, row context.Context, sessions tcp.Sessions, host string, dial func(context.Context) (net.Conn, error)) {
 	delay := 500 * time.Millisecond

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"tailscale.com/client/local"
+	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
@@ -30,14 +31,39 @@ type tailnet struct {
 	close  func() error
 }
 
-func openNetwork(ctx context.Context, opts *embeddedNode) (*tailnet, error) {
+// EnrollmentProvider supplies a tsnet enrollment key and optional state store
+// for one row startup. The state directory identifies the deployment instance.
+type EnrollmentProvider func(ctx context.Context, hostname, stateDir string) (string, ipn.StateStore, error)
+
+func embeddedServer(ctx context.Context, opts *embeddedNode, enroll EnrollmentProvider) (*tsnet.Server, error) {
+	server := &tsnet.Server{Dir: opts.StateDir, Hostname: opts.Hostname}
+	if enroll != nil {
+		key, store, err := enroll(ctx, opts.Hostname, opts.StateDir)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil || key == "" {
+			return nil, errors.New("tsnet enrollment credentials unavailable")
+		}
+		server.AuthKey, server.Store = key, store
+	}
+	return server, nil
+}
+
+func openNetwork(ctx context.Context, opts *embeddedNode, enroll EnrollmentProvider) (*tailnet, error) {
 	if opts == nil {
 		var lc net.ListenConfig
 		return &tailnet{api: systemAPI, dialIP: systemAPI.DialTCP, listen: lc.Listen}, nil
 	}
-	server := &tsnet.Server{Dir: opts.StateDir, Hostname: opts.Hostname}
+	server, err := embeddedServer(ctx, opts, enroll)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := server.Up(ctx); err != nil {
 		server.Close()
+		if enroll != nil {
+			return nil, errors.New("tsnet-start failed")
+		}
 		return nil, fmt.Errorf("tsnet-start: %w", err)
 	}
 	api, err := server.LocalClient()
