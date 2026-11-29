@@ -37,6 +37,8 @@ Pages can call rutis services on another page or a native host in both direction
 
 ## Go libp2p
 
+Set `"confirmAdmission":true` on both rows to require `/rutis/link/2`. The listener checks the final Peer ID and reserves its slot before sending the `01` acknowledgement byte. The dialer waits up to ten seconds for it before `sessions.open`. Old rows keep `/rutis/link/1`. A confirmed row offers only v2, including on a circuit relay.
+
 `go:link-libp2p` connects to one pinned peer over direct QUIC or a configured Circuit Relay v2 and mounts its stream as a session. Use Go 1.26 and rutis-host 0.23.0. [Build, configure and control the plugin](../design/09-p2p-plugins.en.md)
 
 ## Install the Go plugins

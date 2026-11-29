@@ -14,17 +14,18 @@ import (
 )
 
 type config struct {
-	KeyFile        string `json:"keyFile"`
-	Dial           string `json:"dial,omitempty"`
-	Listen         string `json:"listen,omitempty"`
-	AllowPeer      string `json:"allowPeer,omitempty"`
-	Relay          string `json:"relay,omitempty"`
-	ControlService string `json:"controlService,omitempty"`
+	ConfirmAdmission bool   `json:"confirmAdmission,omitempty"`
+	KeyFile          string `json:"keyFile"`
+	Dial             string `json:"dial,omitempty"`
+	Listen           string `json:"listen,omitempty"`
+	AllowPeer        string `json:"allowPeer,omitempty"`
+	Relay            string `json:"relay,omitempty"`
+	ControlService   string `json:"controlService,omitempty"`
 }
 
 func rowSchema() map[string]any {
 	variant := func(required []string, optional ...string) map[string]any {
-		fields := map[string]any{"controlService": map[string]any{"type": "string"}}
+		fields := map[string]any{"confirmAdmission": map[string]any{"type": "boolean"}, "controlService": map[string]any{"type": "string"}}
 		for _, name := range append(required, optional...) {
 			fields[name] = map[string]any{"type": "string"}
 		}
@@ -37,6 +38,7 @@ func rowSchema() map[string]any {
 }
 
 type settings struct {
+	confirm     bool
 	key         crypto.PrivKey
 	dial        *peer.AddrInfo
 	listen      ma.Multiaddr
@@ -55,7 +57,7 @@ func addressedPeer(value string) (*peer.AddrInfo, error) {
 }
 
 func (c config) parse() (settings, error) {
-	var s settings
+	s := settings{confirm: c.ConfirmAdmission}
 	if (c.Dial == "") == (c.Listen == "") {
 		return s, errors.New("set exactly one of dial and listen")
 	}

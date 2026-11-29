@@ -196,6 +196,23 @@ func roundTrip(t *testing.T, listener *control, cfg config, path string) {
 	}
 }
 
+func TestConfirmedAdmission(t *testing.T) {
+	key, serverID := identity(t)
+	client, allowed := identity(t)
+	listener := start(t, config{ConfirmAdmission: true, KeyFile: key, Listen: "/ip4/127.0.0.1/udp/0/quic-v1", AllowPeer: allowed.String()}, echoService())
+	addr := awaitPhase(t, listener, "listening").ListenAddrs[0] + "/p2p/" + serverID.String()
+	stranger, _ := identity(t)
+	noOpen := sessions{Open: func(context.Context, far) (near, error) {
+		t.Error("dialer opened before authorized admission")
+		return near{}, errors.New("unexpected open")
+	}}
+	denied := start(t, config{ConfirmAdmission: true, KeyFile: stranger, Dial: addr}, noOpen)
+	awaitPhase(t, denied, "failed")
+	legacy := start(t, config{KeyFile: client, Dial: addr}, noOpen)
+	awaitPhase(t, legacy, "failed")
+	roundTrip(t, listener, config{ConfirmAdmission: true, KeyFile: client, Dial: addr}, "direct")
+}
+
 func TestRejectsUnlistedPeerAndExtraStream(t *testing.T) {
 	key, serverID := identity(t)
 	h, err := p2p.New(p2p.NoListenAddrs)

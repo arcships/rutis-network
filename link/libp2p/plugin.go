@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"reflect"
 	"sync"
@@ -13,11 +14,48 @@ import (
 	p2p "github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
+	"github.com/libp2p/go-libp2p/core/protocol"
 	quic "github.com/libp2p/go-libp2p/p2p/transport/quic"
 	ma "github.com/multiformats/go-multiaddr"
 )
 
 const protocolID = "/rutis/link/1"
+const confirmedProtocol = "/rutis/link/2"
+const admissionReady byte = 1
+
+func (c *control) protocol() protocol.ID {
+	if c.opts.confirm {
+		return confirmedProtocol
+	}
+	return protocolID
+}
+
+// The v2 listener sends one byte after verifying the peer and reserving the
+// slot. The next byte in either direction belongs to the ordinary frame stream.
+func confirmStream(s network.Stream, listen bool) error {
+	if err := s.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return err
+	}
+	var ack [1]byte
+	if listen {
+		ack[0] = admissionReady
+		n, err := s.Write(ack[:])
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return io.ErrShortWrite
+		}
+	} else {
+		if _, err := io.ReadFull(s, ack[:]); err != nil {
+			return err
+		}
+		if ack[0] != admissionReady {
+			return errors.New("invalid admission acknowledgement")
+		}
+	}
+	return s.SetDeadline(time.Time{})
+}
 
 var Plugin = rutis.Define(rutis.Plugin[config]{
 	Name:   "link-libp2p",
@@ -198,11 +236,21 @@ func (c *control) run(ctx context.Context, h host.Host) error {
 	if err := h.Connect(dialing, *c.opts.dial); err != nil {
 		return err
 	}
-	stream, err := h.NewStream(dialing, c.opts.dial.ID, protocolID)
+	stream, err := h.NewStream(dialing, c.opts.dial.ID, c.protocol())
 	if err != nil {
 		return err
 	}
 	cancel()
+	if c.opts.confirm {
+		if err := confirmStream(stream, false); err != nil {
+			stream.Reset()
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		stream.Reset()
+		return err
+	}
 	return c.attach(ctx, stream)
 }
 
@@ -227,7 +275,7 @@ func (c *control) listen(ctx context.Context, h host.Host) error {
 	slot := make(chan struct{}, 1)
 	slot <- struct{}{}
 	c.mu.Lock()
-	h.SetStreamHandler(protocolID, func(s network.Stream) {
+	h.SetStreamHandler(c.protocol(), func(s network.Stream) {
 		if s.Conn().RemotePeer() != c.opts.allowed {
 			_ = s.ResetWithError(network.StreamGated)
 			return
@@ -242,6 +290,12 @@ func (c *control) listen(ctx context.Context, h host.Host) error {
 		if ctx.Err() != nil {
 			_ = s.Reset()
 			return
+		}
+		if c.opts.confirm {
+			if err := confirmStream(s, true); err != nil || ctx.Err() != nil {
+				s.Reset()
+				return
+			}
 		}
 		err := c.attach(ctx, s)
 		c.mu.Lock()
@@ -259,7 +313,7 @@ func (c *control) listen(ctx context.Context, h host.Host) error {
 	} else {
 		<-ctx.Done()
 	}
-	h.RemoveStreamHandler(protocolID)
+	h.RemoveStreamHandler(c.protocol())
 	<-slot
 	return ctx.Err()
 }
