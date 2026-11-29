@@ -1,0 +1,131 @@
+{
+  "alpn": "rutis-admit/1",
+  "pins": {
+    "spkiDerHex": "302a300506032b65700321005aa19e3032d6bb4b26c3774529e673766e7aa231f9c56fe1ef7f391d79c1a100",
+    "sha256SpkiHex": "26a4dfeec359a9ad2b76aa3de821aad23a7ea7f0942dc5a3db1f18906c9b6651",
+    "ed25519RawHex": "5aa19e3032d6bb4b26c3774529e673766e7aa231f9c56fe1ef7f391d79c1a100",
+    "dimSha256First20Hex": "4f64ad745bcfc94f0f7e2103800e91db937c7d2c"
+  },
+  "vectors": [
+    {
+      "name": "anonymous-or-mtls",
+      "direction": "request",
+      "hex": "0000000101",
+      "expect": "OPEN"
+    },
+    {
+      "name": "invitation",
+      "direction": "request",
+      "hex": "0000001102000102030405060708090a0b0c0d0e0f",
+      "expect": "INVITE"
+    },
+    {
+      "name": "enroll-ed25519",
+      "direction": "request",
+      "hex": "000000c0030102030405060708090a0b0c0d0e0f100010000102030405060708090a0b0c0d0e0f30819a304e020100301b3119301706035504030c1061646d697373696f6e2d766563746f72302a300506032b65700321005aa19e3032d6bb4b26c3774529e673766e7aa231f9c56fe1ef7f391d79c1a100a000300506032b657003410063726e86793393999c18ad39a9e46eceddb474b525fb254eab50a60689cc4337428767db28edaa24edc5d9ddf9539c6545a51aac9a8e49f6de120f31c7745e06",
+      "expect": "ENROLL"
+    },
+    {
+      "name": "ready",
+      "direction": "response",
+      "hex": "0000000181",
+      "expect": "READY"
+    },
+    {
+      "name": "issued-ed25519",
+      "direction": "response",
+      "hex": "000001628200015e3082015a3082010ca003020102020101300506032b6570301b3119301706035504030c1061646d697373696f6e2d766563746f72301e170d3236313132393136323533395a170d3336313132363136323533395a301b3119301706035504030c1061646d697373696f6e2d766563746f72302a300506032b65700321005aa19e3032d6bb4b26c3774529e673766e7aa231f9c56fe1ef7f391d79c1a100a3753073301d0603551d0e041604142cc482383b99957031eaf5e627539fdcbc68bf35301f0603551d230418301680142cc482383b99957031eaf5e627539fdcbc68bf35300c0603551d130101ff0402300030130603551d25040c300a06082b06010505070302300e0603551d0f0101ff040403020780300506032b65700341004b193061c028ad0c47753d5f278a797aebafdc653b0ad29b3344b82f3370606e734bb799f47c35e497c9f16c7f32334055287336036a0aa50d611dca57dfd208",
+      "expect": "ISSUED"
+    },
+    {
+      "name": "reject-denied",
+      "direction": "response",
+      "hex": "00000002ff01",
+      "expect": "REJECT-denied"
+    },
+    {
+      "name": "reject-busy",
+      "direction": "response",
+      "hex": "00000002ff02",
+      "expect": "REJECT-busy"
+    },
+    {
+      "name": "reject-unavailable",
+      "direction": "response",
+      "hex": "00000002ff03",
+      "expect": "REJECT-unavailable"
+    },
+    {
+      "name": "reject-malformed",
+      "direction": "response",
+      "hex": "00000002ff04",
+      "expect": "REJECT-malformed"
+    },
+    {
+      "name": "reject-unknown-operation",
+      "direction": "response",
+      "hex": "00000002ff05",
+      "expect": "REJECT-unknown-operation"
+    },
+    {
+      "name": "zero-length",
+      "direction": "request",
+      "hex": "00000000",
+      "expect": "invalid-record"
+    },
+    {
+      "name": "over-limit-header",
+      "direction": "request",
+      "hex": "00010001",
+      "expect": "invalid-record"
+    },
+    {
+      "name": "short-record-at-eof",
+      "direction": "request",
+      "hex": "0000000302aa",
+      "expect": "truncated"
+    },
+    {
+      "name": "ready-with-data",
+      "direction": "response",
+      "hex": "000000028101",
+      "expect": "invalid-record"
+    },
+    {
+      "name": "empty-invite",
+      "direction": "request",
+      "hex": "0000000102",
+      "expect": "invalid-record"
+    },
+    {
+      "name": "proof-beyond-enroll-record",
+      "direction": "request",
+      "hex": "00000014030102030405060708090a0b0c0d0e0f10100061",
+      "expect": "invalid-record"
+    },
+    {
+      "name": "empty-issued-chain",
+      "direction": "response",
+      "hex": "0000000182",
+      "expect": "invalid-record"
+    },
+    {
+      "name": "short-certificate",
+      "direction": "response",
+      "hex": "000000058200000230",
+      "expect": "invalid-record"
+    },
+    {
+      "name": "unknown-tag",
+      "direction": "request",
+      "hex": "0000000120",
+      "expect": "unsupported-operation"
+    },
+    {
+      "name": "unknown-reject-reason",
+      "direction": "response",
+      "hex": "00000002ff09",
+      "expect": "invalid-record"
+    }
+  ]
+}
