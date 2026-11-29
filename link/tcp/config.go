@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"strconv"
@@ -13,10 +14,12 @@ import (
 
 // A nil port distinguishes an unconfigured managed listener from port zero.
 type config struct {
-	CA             string `json:"ca"`
-	Cert           string `json:"cert"`
-	Key            string `json:"key"`
-	ControlService string `json:"controlService"`
+	Security       *securityPolicy `json:"security"`
+	BindHost       string          `json:"bindHost"`
+	CA             string          `json:"ca"`
+	Cert           string          `json:"cert"`
+	Key            string          `json:"key"`
+	ControlService string          `json:"controlService"`
 	// Older local configs injected the manager into the transport itself.
 	LegacyReceiver json.RawMessage `json:"controlReceiver"`
 	AutoStart      *bool           `json:"autoStart"`
@@ -24,6 +27,24 @@ type config struct {
 	Port           *int            `json:"port"`
 	ServerName     string          `json:"servername"`
 	Reconnect      *bool           `json:"reconnect"`
+}
+
+func (c config) plain() bool { return c.Security != nil && c.Security.Mode == "plain" }
+
+func (c config) validateSecurity(dial bool) error {
+	if c.BindHost != "" && (dial || net.ParseIP(c.BindHost) == nil) {
+		return errors.New("bindHost requires a listener IP address")
+	}
+	if c.Security == nil {
+		if c.CA == "" || c.Cert == "" || c.Key == "" {
+			return errors.New("mTLS requires ca, cert and key")
+		}
+		return nil
+	}
+	if c.CA != "" || c.Cert != "" || c.Key != "" || c.ServerName != "" {
+		return errors.New("security excludes legacy TLS settings")
+	}
+	return c.Security.validate(dial)
 }
 
 func schema(dial bool) map[string]any {
@@ -37,9 +58,20 @@ func schema(dial bool) map[string]any {
 		props["servername"] = text
 		props["reconnect"] = flag
 	}
+	if !dial {
+		props["bindHost"] = text
+	}
+	props["security"] = securitySchema(dial)
 	props["port"] = map[string]any{"type": "integer", "minimum": minPort, "maximum": 65535}
+	securityProps := maps.Clone(props)
+	for _, field := range []string{"ca", "cert", "key", "servername"} {
+		securityProps[field] = false
+	}
 	return map[string]any{
-		"type": "object", "properties": props, "required": []string{"ca", "cert", "key"},
+		"type": "object", "properties": props, "oneOf": []map[string]any{
+			{"required": []string{"ca", "cert", "key"}, "properties": map[string]any{"security": false}},
+			{"required": []string{"security"}, "properties": securityProps, "additionalProperties": false},
+		},
 		"anyOf": []map[string]any{
 			{"required": []string{"port"}},
 			{"required": []string{"controlService"}},

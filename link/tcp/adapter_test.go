@@ -75,6 +75,17 @@ func TestListenerDeniesMissingClientCertificateBeforeOpen(t *testing.T) {
 	}
 }
 
+func TestPlainRequiresExplicitPolicy(t *testing.T) {
+	for _, cfg := range []config{{}, {Security: &securityPolicy{Mode: "plain", Pin: &serverPin{}}}, {Security: &securityPolicy{Mode: "tls"}}, {CA: "ca", Security: &securityPolicy{Mode: "plain"}}} {
+		if cfg.validateSecurity(true) == nil {
+			t.Fatal("accepted ambiguous TCP security mode")
+		}
+	}
+	if err := (config{Security: &securityPolicy{Mode: "plain"}}).validateSecurity(true); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRetryPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
@@ -103,6 +114,46 @@ func (l countedListener) Accept() (net.Conn, error) {
 		l.accepted <- struct{}{}
 	}
 	return conn, err
+}
+
+func TestPlainListenerBoundsActiveSessions(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	opened := make(chan struct{}, 2)
+	c := newControl(t.Context(), config{Security: &securityPolicy{Mode: "plain"}}, Sessions{Open: func(context.Context, Far) (Near, error) {
+		opened <- struct{}{}
+		return Near{End: func(context.Context, CloseReason) error { return nil }}, nil
+	}}, false, settings{})
+	stopped := make(chan struct{})
+	go func() { c.accept(ctx, ln, nil, 1); close(stopped) }()
+	defer func() { cancel(); <-stopped }()
+	open := func() net.Conn {
+		conn, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	open()
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first socket did not attach")
+	}
+	extra := open()
+	extra.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err = extra.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("busy socket: %v", err)
+	}
+	select {
+	case <-opened:
+		t.Fatal("busy listener opened another session")
+	default:
+	}
 }
 
 func TestListenerBoundsPendingHandshakesOnly(t *testing.T) {

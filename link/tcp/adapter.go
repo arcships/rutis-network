@@ -65,6 +65,10 @@ func TransportErrorCode(err error) string {
 	switch {
 	case err == nil:
 		return "connection-closed"
+	case errors.Is(err, errPinMismatch):
+		return errPinMismatch.Error()
+	case errors.Is(err, errNoAnchor):
+		return errNoAnchor.Error()
 	case errors.Is(err, errCredentials):
 		return errCredentials.Error()
 	case errors.As(err, &cert), remoteAlert(err, 42, 43, 44, 45, 46, 48, 116):
@@ -109,7 +113,7 @@ func wait(ctx context.Context, d time.Duration) bool {
 
 func retryDelay(code string, backoff time.Duration) time.Duration {
 	switch code {
-	case "incompatible-tls":
+	case "incompatible-tls", "pin-mismatch", "no-trust-anchor":
 		return 0
 	case "certificate-rejected", "invalid-credentials":
 		return maxDelay
@@ -118,14 +122,20 @@ func retryDelay(code string, backoff time.Duration) time.Duration {
 	}
 }
 
+func (c *control) identity() (*tls.Config, error) {
+	if policy := c.config.Security; policy != nil {
+		return policy.tlsConfig(c.dial)
+	}
+	return LoadTLSCredentials(c.config.CA, c.config.Cert, c.config.Key)
+}
+
 // openDial admits a fresh socket and attaches it to the row's session service.
 func (c *control) openDial(ctx context.Context, dest target) (<-chan error, error) {
 	c.phase("dialing")
-	identity, err := LoadTLSCredentials(c.config.CA, c.config.Cert, c.config.Key)
+	identity, err := c.identity()
 	if err != nil {
 		return nil, err
 	}
-	identity.ServerName = dest.tlsName()
 	connectCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	raw, err := (&net.Dialer{}).DialContext(connectCtx, "tcp", dest.address())
@@ -133,16 +143,22 @@ func (c *control) openDial(ctx context.Context, dest target) (<-chan error, erro
 		return nil, err
 	}
 	c.update(func(s *snapshot) {
-		s.Phase = "handshaking"
+		if identity != nil {
+			s.Phase = "handshaking"
+		}
 		s.LocalAddress = raw.LocalAddr().String()
 		s.RemoteAddress = raw.RemoteAddr().String()
 	})
-	secure := tls.Client(raw, identity)
-	if err = secure.HandshakeContext(connectCtx); err != nil {
-		raw.Close()
-		return nil, err
+	if identity != nil {
+		identity.ServerName = dest.tlsName()
+		secure := tls.Client(raw, identity)
+		if err = secure.HandshakeContext(connectCtx); err != nil {
+			raw.Close()
+			return nil, err
+		}
+		raw = secure
 	}
-	done, err := OpenManaged(ctx, c.row, secure, c.sessions)
+	done, err := OpenManaged(ctx, c.row, raw, c.sessions)
 	if err == nil {
 		c.phase("connected")
 	}
@@ -194,11 +210,12 @@ func (c *control) dialLoop(ctx context.Context, dest target) {
 
 func (c *control) bind(ctx context.Context, dest target) (net.Listener, *tls.Config, error) {
 	c.phase("starting")
-	identity, err := LoadTLSCredentials(c.config.CA, c.config.Cert, c.config.Key)
+	identity, err := c.identity()
 	if err != nil {
 		return nil, nil, err
 	}
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", dest.address())
+	dest.Host = c.config.BindHost
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", dest.address())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -233,7 +250,7 @@ func AdmitTLS(ctx context.Context, conn net.Conn, identity *tls.Config) (*tls.Co
 	return secure, nil
 }
 
-func (c *control) serveConn(ctx context.Context, secure *tls.Conn) error {
+func (c *control) serveConn(ctx context.Context, secure net.Conn) error {
 	done, err := OpenManaged(ctx, c.row, secure, c.sessions)
 	if err != nil {
 		return err
@@ -245,6 +262,12 @@ func (c *control) serveConn(ctx context.Context, secure *tls.Conn) error {
 
 func (c *control) accept(ctx context.Context, listener net.Listener, identity *tls.Config, limit int) {
 	slots := make(chan struct{}, limit)
+	// Anonymous ingress bounds established clients as well as pending handshakes.
+	// Legacy mTLS keeps its existing pending-handshake-only limit.
+	var anonymousSlots chan struct{}
+	if c.config.Security != nil {
+		anonymousSlots = make(chan struct{}, limit)
+	}
 	var clients sync.WaitGroup
 	defer clients.Wait()
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
@@ -279,13 +302,39 @@ func (c *control) accept(ctx context.Context, listener net.Listener, identity *t
 			continue
 		}
 		backoff = initialDelay
+		if anonymousSlots != nil {
+			select {
+			case anonymousSlots <- struct{}{}:
+			default:
+				conn.Close()
+				<-slots
+				c.update(func(s *snapshot) { s.LastError = "busy" })
+				continue
+			}
+		}
 		clients.Add(1)
 		go func() {
 			defer clients.Done()
-			secure, err := AdmitTLS(ctx, conn, identity)
+			if anonymousSlots != nil {
+				defer func() { <-anonymousSlots }()
+			}
+			var err error
+			switch {
+			case c.config.Security == nil:
+				conn, err = AdmitTLS(ctx, conn, identity)
+			case !c.config.plain():
+				secure := tls.Server(conn, identity)
+				handshake, cancel := context.WithTimeout(ctx, handshakeTimeout)
+				err = secure.HandshakeContext(handshake)
+				cancel()
+				if err != nil {
+					conn.Close()
+				}
+				conn = secure
+			}
 			<-slots
 			if err == nil {
-				err = c.serveConn(ctx, secure)
+				err = c.serveConn(ctx, conn)
 			}
 			if err != nil && ctx.Err() == nil {
 				code := TransportErrorCode(err)
@@ -297,6 +346,9 @@ func (c *control) accept(ctx context.Context, listener net.Listener, identity *t
 }
 
 func apply(row *rutis.Ctx, cfg config, dial bool) error {
+	if err := cfg.validateSecurity(dial); err != nil {
+		return err
+	}
 	if cfg.LegacyReceiver != nil {
 		return errors.New("move controlReceiver and its receiver injection to a go:link-tcp-attach row")
 	}

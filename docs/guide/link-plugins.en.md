@@ -2,7 +2,7 @@
 
 [中文](link-plugins.md)
 
-The current TCP plugin uses mTLS. See the [#47 proposal for the nine link plugins](../design/47-link-admission.en.md) for paired plain TCP configuration, outer tunnel trust boundaries, authentication and rotation.
+The default TCP policy uses mTLS. See the [#47 proposal for the nine link plugins](../design/47-link-admission.en.md) for paired plain TCP configuration, outer tunnel trust boundaries, authentication and rotation.
 
 The plugins and examples pin rutis 0.23.0, session protocol 5 and plugin API 3. Upgrade the host and every language runtime on both endpoints together. A protocol 4 endpoint is rejected during handshake. [Migration guide](https://github.com/arcships/rutis/blob/v0.23.0/docs/migration-0.23.en.md)
 
@@ -91,6 +91,8 @@ Set `controlService` on the TCP row, for example `"office-tcp"`. To control the 
 Managed dialers connect and retry by default. Changing a live endpoint closes the old transport before the dialer tries the new target. After an explicit stop, edits apply on the next start. The same plugin can mount a row with `rutis/loader`. A separate `go:link-tcp-attach` row delivers its control handle when the manager starts or restarts. To move `wire:<plugin>` rows to another peer, wait for the TCP row to unload, then create the new connection under the same row ID. [Host configuration, dynamic mounting and control API](../design/06-link-tcp-integration.en.md)
 
 ## TCP byte-stream bridge
+
+Go listeners accept `bindHost` as an IP literal and default to loopback. To admit any reachable peer, give both the Go or Node dialer and the Go listener `"security":{"mode":"plain"}` and a port. Go control status reports `securityMode`. For first contact with a trusted server fingerprint, configure the listener with `"security":{"mode":"tls","clientAuth":"none","cert":"server.pem","key":"server.key"}` and the dialer with `"security":{"mode":"tls","pin":{"algorithm":"sha256-spki","hex":"<trusted hex digest>"}}`. This TLS 1.3 listener accepts anonymous clients. Both dialers also support `dim-ed25519-sha256-160` for Dim fingerprints. Pin mismatch stops dialing. The plain segment carries plaintext and has no peer authentication. Place management services in a local isolate and expose only the intended services to anonymous sessions. Omit `security` and configure `ca`, `cert` and `key` for the existing mTLS mode.
 
 On the accepting host, use the same runtime configuration and a row named `go:link-tcp-listen`. Supply the server certificate and key and a CA dedicated to admitted clients. The listener binds to IPv4 loopback. The dialer accepts a DNS name, IPv4 address or IPv6 address in `host`. Port zero lets the listener choose and report a free port as `link/tcp listening 127.0.0.1:<port>`. Each verified client gets a separate session. Unloading the row closes the listener, pending TLS handshakes and admitted sockets. [Go adapters](../../link/tcp/adapter.go) · [Go bridge](../../link/tcp/bridge.go)
 
