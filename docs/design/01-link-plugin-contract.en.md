@@ -4,6 +4,8 @@ This contract was finalized on 2026-11-26 against rutis 0.21.0, session protocol
 Issue: [#1](https://github.com/arcships/rutis-network/issues/1).
 Companions: [SKILL.md](../../.agents/skills/rutis-link-plugin/SKILL.md), [link-plugin-api.md](../../.agents/skills/rutis-link-plugin/references/link-plugin-api.md).
 
+See the [#47 proposal](47-link-admission.en.md) for first contact, host-supplied credentials and live revocation across the nine adapters.
+
 ## 1. Problem
 
 0.19 moved the link layer out of the session core. The extension point is now an ordinary plugin that gets a bidirectional message stream and hands it to `rutis/sessions`. The docs cover WebSocket, pipe and memory, but not:
@@ -49,6 +51,7 @@ link plugin
 ### D4 Admission is not identity
 
 - Admission happens **before** `open` / `Session::new`. On failure, close and create no session.
+- Each row declares what it admits. An explicitly open plain TCP row can admit on connectivity and local ingress rules alone. It reports plaintext and an unauthenticated peer. The peer still declares its own `Hello` identity. A row requiring cryptographic proof retains that policy across failures. [Admission by mode](47-link-admission.en.md)
 - Identity comes from the session `Hello` (`endpoint`); rutis trusts it and names remote plugins `<id>:<plugin>`.
 - `open(far)` gets no `peer`, `token`, `credential` or `identity`.
 - An SSH user, tailnet node or Access token is not passed to the session and is not a substitute for the `Hello` id.
@@ -92,7 +95,7 @@ link plugin
 ### D10 localhost TCP / WebSocket are first; HTTP is not a link
 
 - The independent [Go WebSocket plugin](../../link/websocket/README.md) owns WSS dialing, listening and admission. The host WebSocket transport serves as a reference for wire interoperability tests.
-- The reference uses TCP on `127.0.0.1` with mutual TLS admission before handoff. An ephemeral port selects an available address. Raw loopback without admission is reserved for isolated tests.
+- The current reference adapter uses mutual TLS on `127.0.0.1`. The bridge can reuse the same framing, backpressure and close semantics for an explicitly open TCP row. The deployment chooses the proposed plain TCP mode. An ephemeral port selects an available address.
 - Plain HTTP request/response has no duplex long-lived stream or message boundaries; HTTP only carries a WebSocket upgrade or gRPC.
 
 ### D11 Composition is row + session + service name; no cross-link center

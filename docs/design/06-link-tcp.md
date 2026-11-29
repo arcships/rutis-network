@@ -4,6 +4,8 @@
 
 ## 边界与帧格式
 
+本页记录已实现的 mTLS 适配器。[连接保护策略提案](47-link-admission.md)增加显式裸 TCP、仅加密的 TLS、服务端认证和邀请模式，并给出双端配置与互通验收。
+
 SSH 转发、frp、Tailscale、Cloudflare Access、ADB 和 usbmuxd 都可以提供字节流。adapter 负责到达与准入，每条已验证的流交给 Go 的 `tcp.Open`。Go bridge 遵循 #11 的帧格式，与其 TypeScript 参考实现互通。bridge 负责分帧、背压、关闭和一次 `sessions.open(far)`。rutis 独自处理 Hello、远端身份和服务生命周期。已有 WebSocket 传输保留自己的消息边界。[链接插件契约](01-link-plugin-contract.md)
 
 每帧由四字节无符号大端长度和指定字节数的载荷组成。长度范围含 0 和 16 MiB。超长在分配前拒绝。接收端等待 `near.receive` 完成再交付下一帧。发送端一次等待一个 socket 写入，无额外待发队列，4–16 MiB 的合法帧也可以直接发送。rutis 0.23 的会话出站队列与 bridge 各自独立，非 Rust 接口无法设置会话总限额。Rust 可用 `SessionOptions::outbound_limit` 设置字节预算。
