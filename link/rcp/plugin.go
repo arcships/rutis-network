@@ -3,6 +3,7 @@ package rcp
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"log"
 	"net"
@@ -16,9 +17,10 @@ import (
 )
 
 type device struct {
-	cfg      config
-	provide  Provider
-	sessions tcp.Sessions
+	serverCertificate CertificateProvider
+	cfg               config
+	provide           Provider
+	sessions          tcp.Sessions
 }
 
 func (d *device) log(stage string, err error) {
@@ -75,12 +77,22 @@ func (d *device) connected(ctx, row context.Context, conn *websocket.Conn, c Cre
 }
 
 func dial(ctx context.Context, address string) (*websocket.Conn, error) {
+	return dialWithRoots(ctx, address, nil)
+}
+
+func dialWithRoots(ctx context.Context, address string, roots *x509.CertPool) (*websocket.Conn, error) {
 	u, err := endpoint(address)
 	if err != nil {
 		return nil, err
 	}
 	// Cancel a pending WebSocket upgrade as well as DNS/TCP dialing.
 	dialer := websocket.Dialer{HandshakeTimeout: handshakeTimeout}
+	if roots != nil {
+		if u.Scheme != "wss" {
+			return nil, credential
+		}
+		dialer.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots.Clone()}
+	}
 	var stop func() bool
 	dialer.NetDialContext = func(connectCtx context.Context, network, addr string) (net.Conn, error) {
 		c, e := (&net.Dialer{}).DialContext(connectCtx, network, addr)
@@ -120,7 +132,7 @@ func (d *device) runDial(ctx, row context.Context) error {
 		if err != nil {
 			return false, err
 		}
-		conn, err := dial(ctx, c.Address)
+		conn, err := dialWithRoots(ctx, c.Address, c.WSSRoots)
 		if err != nil {
 			return false, err
 		}
@@ -178,13 +190,13 @@ func (d *device) listen(row *rutis.Ctx) error {
 		}
 		addr = net.JoinHostPort(u.Hostname(), port)
 	}
-	var cert tls.Certificate
+	var identity *tls.Config
 	if u.Scheme == "wss" {
-		cert, err = tls.LoadX509KeyPair(d.cfg.Cert, d.cfg.Key)
+		identity, err = d.listenerTLS()
 		if err != nil {
-			return errors.New("invalid listener TLS key pair")
+			return err
 		}
-	} else if d.cfg.Cert != "" || d.cfg.Key != "" {
+	} else if d.cfg.Cert != "" || d.cfg.Key != "" || d.serverCertificate != nil {
 		return errors.New("TLS settings require wss")
 	}
 	ln, err := net.Listen("tcp", addr)
@@ -192,7 +204,7 @@ func (d *device) listen(row *rutis.Ctx) error {
 		return errors.New("RCP listener bind failed")
 	}
 	if u.Scheme == "wss" {
-		ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+		ln = tls.NewListener(ln, identity)
 	}
 	var active sync.Mutex
 	upgrader := websocket.Upgrader{HandshakeTimeout: handshakeTimeout}
@@ -240,9 +252,41 @@ func (d *device) listen(row *rutis.Ctx) error {
 	return nil
 }
 
+// CertificateProvider supplies the direct listener's current TLS key pair.
+type CertificateProvider func(linkID string, hello *tls.ClientHelloInfo) (*tls.Certificate, error)
+
+func (d *device) listenerTLS() (*tls.Config, error) {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if d.serverCertificate != nil {
+		if d.cfg.Cert != "" || d.cfg.Key != "" {
+			return nil, errors.New("choose a listener certificate provider or files")
+		}
+		cfg.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			cert, err := d.serverCertificate(d.cfg.LinkID, hello)
+			if err != nil || cert == nil {
+				return nil, errors.New("listener certificate unavailable")
+			}
+			return cert, nil
+		}
+		// Consult the provider on each handshake, including after rotation.
+		cfg.SessionTicketsDisabled = true
+	} else {
+		cert, err := tls.LoadX509KeyPair(d.cfg.Cert, d.cfg.Key)
+		if err != nil {
+			return nil, errors.New("invalid listener TLS key pair")
+		}
+		cfg.Certificates = []tls.Certificate{cert}
+	}
+	return cfg, nil
+}
+
 // Plugin builds the go:link-rcp definition. A nil provider reads the row's
 // private credential file afresh on each outgoing or incoming connection.
-func Plugin(provide Provider) *rutis.Definition {
+func Plugin(provide Provider) *rutis.Definition { return PluginWithTLS(provide, nil) }
+
+// PluginWithTLS additionally supplies in-memory key pairs to WSS listeners.
+// The callback is scoped to listener rows of this definition.
+func PluginWithTLS(provide Provider, serverCertificate CertificateProvider) *rutis.Definition {
 	return rutis.Define(rutis.Plugin[config]{Name: "link-rcp", Inject: []string{"rutis/sessions"}, Apply: func(row *rutis.Ctx, c config) error {
 		cfg, err := c.normalized()
 		if err != nil {
@@ -261,6 +305,7 @@ func Plugin(provide Provider) *rutis.Definition {
 		}
 		d := &device{cfg: cfg, provide: p, sessions: sessions}
 		if cfg.Listen != "" {
+			d.serverCertificate = serverCertificate
 			return d.listen(row)
 		}
 		if cfg.Key != "" || cfg.Cert != "" {

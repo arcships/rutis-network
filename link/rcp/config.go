@@ -2,6 +2,7 @@ package rcp
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,12 +21,14 @@ const (
 )
 
 type Credentials struct {
-	Address    string    `json:"address"`
-	Role       string    `json:"role"`
-	Binding    []byte    `json:"binding"`
-	PrivateKey []byte    `json:"privateKey"`
-	PeerKey    []byte    `json:"peerKey"`
-	ExpiresAt  time.Time `json:"expiresAt"`
+	// WSSRoots authenticates this attempt's WebSocket carrier. Nil uses system roots.
+	WSSRoots   *x509.CertPool `json:"-"`
+	Address    string         `json:"address"`
+	Role       string         `json:"role"`
+	Binding    []byte         `json:"binding"`
+	PrivateKey []byte         `json:"privateKey"`
+	PeerKey    []byte         `json:"peerKey"`
+	ExpiresAt  time.Time      `json:"expiresAt"`
 }
 
 // ErrProviderUnavailable marks a temporary credential service failure. Providers
