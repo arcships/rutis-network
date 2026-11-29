@@ -118,7 +118,7 @@ func (a *Attempt) Authorize(grant string, until time.Time) error {
 		a.timer = time.AfterFunc(time.Until(until), func() { a.cancel(ErrExpired) })
 	}
 	a.event.Grant = grant
-	a.event.Stage = "admitted"
+	a.event.Stage = "authorized"
 	a.event = r.emit(a.event)
 	return nil
 }
@@ -132,17 +132,22 @@ func (a *Attempt) Check() error {
 	}
 	return nil
 }
-func (a *Attempt) Attached() error {
+
+// Attached records a successful sessions.open. Forwarders call Forwarding
+// after their child, gateway or forwarding stream starts carrying bytes.
+func (a *Attempt) Attached() error   { return a.activate("attached") }
+func (a *Attempt) Forwarding() error { return a.activate("forwarding") }
+func (a *Attempt) activate(stage string) error {
 	r := a.row
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := a.Check(); err != nil {
 		return err
 	}
-	if a.event.Stage != "admitted" {
+	if a.event.Stage != "authorized" {
 		return ErrStale
 	}
-	a.event.Stage = "attached"
+	a.event.Stage = stage
 	a.event = r.emit(a.event)
 	return nil
 }
