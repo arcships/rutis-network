@@ -4,6 +4,7 @@ package grpclink
 import (
 	"context"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"sync"
 
@@ -42,6 +43,9 @@ func receiveSession(ctx context.Context, stream messageStream, near tcp.Near) er
 		}
 		if len(frame.Payload) > MaxPayload {
 			return status.Error(codes.ResourceExhausted, "frame-too-large")
+		}
+		if err := lifecycle.Check(ctx); err != nil && context.Cause(ctx) != errAwaitTrailers {
+			return err
 		}
 		if err := near.Receive(ctx, frame.Payload); err != nil && context.Cause(ctx) != errAwaitTrailers {
 			return err
@@ -88,10 +92,14 @@ func serveSession(run, row context.Context, stream messageStream, sessions tcp.S
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := lifecycle.Check(ctx); err != nil {
+		return err
+	}
 	near, err := sessions.Open(row, far)
 	if err != nil {
 		return err
 	}
+	lifecycle.Attached(ctx)
 	received := make(chan error, 1)
 	go func() {
 		err := receiveSession(ctx, stream, near)

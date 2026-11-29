@@ -3,8 +3,11 @@ package grpclink
 import (
 	"context"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/arcships/rutis-network/link/grpc/wire"
 	"github.com/arcships/rutis-network/link/tcp"
@@ -21,6 +24,7 @@ import (
 // attached and unloaded independently of the server and its other RPCs.
 type Endpoint struct {
 	wire.UnimplementedLinkServer
+	verify     BearerVerifier
 	anonymous  bool
 	clientName string
 	mu         sync.Mutex
@@ -29,6 +33,7 @@ type Endpoint struct {
 }
 
 type binding struct {
+	life     *lifecycle.Row
 	row      context.Context
 	run      context.Context
 	cancel   context.CancelFunc
@@ -47,6 +52,31 @@ func Register(server grpc.ServiceRegistrar, clientName string) (*Endpoint, error
 	return e, nil
 }
 
+// BearerVerifier atomically redeems or verifies one token scoped to this endpoint.
+type BearerVerifier func(context.Context, string) (string, time.Time, error)
+
+func validBearer(s string) bool {
+	if s == "" || len(s) > 4096 {
+		return false
+	}
+	for _, c := range s {
+		if c < 33 || c > 126 {
+			return false
+		}
+	}
+	return true
+}
+
+// RegisterBearer registers only Tunnel on the caller's server-authenticated TLS ingress.
+func RegisterBearer(server grpc.ServiceRegistrar, verify BearerVerifier) (*Endpoint, error) {
+	if verify == nil {
+		return nil, errors.New("bearer verifier required")
+	}
+	e := &Endpoint{verify: verify}
+	wire.RegisterLinkServer(server, e)
+	return e, nil
+}
+
 // NewPlainServer creates a dedicated anonymous h2c ingress with only Tunnel
 // registered. Bind the endpoint before serving on the deployment's chosen listener.
 func NewPlainServer() (*grpc.Server, *Endpoint) {
@@ -58,12 +88,20 @@ func NewPlainServer() (*grpc.Server, *Endpoint) {
 
 // Bind connects the registered method to this plugin's injected session service.
 func (e *Endpoint) Bind(row *rutis.Ctx) error {
+	return e.BindManaged(row, "")
+}
+func (e *Endpoint) BindManaged(row *rutis.Ctx, lifecycleService string) error {
 	var sessions tcp.Sessions
 	if err := row.Use("rutis/sessions", &sessions); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(row)
-	b := &binding{row: row, run: ctx, cancel: cancel, sessions: sessions}
+	life, err := lifecycle.Bind(row, lifecycleService)
+	if err != nil {
+		cancel()
+		return err
+	}
+	b := &binding{life: life, row: row, run: ctx, cancel: cancel, sessions: sessions}
 	e.mu.Lock()
 	if e.draining {
 		e.mu.Unlock()
@@ -117,7 +155,7 @@ func (e *Endpoint) Drain(ctx context.Context) error {
 }
 
 func (e *Endpoint) Tunnel(stream grpc.BidiStreamingServer[wire.Frame, wire.Frame]) error {
-	if !e.anonymous {
+	if !e.anonymous && e.verify == nil {
 		p, ok := peer.FromContext(stream.Context())
 		if !ok {
 			return status.Error(codes.Unauthenticated, "mTLS required")
@@ -149,11 +187,53 @@ func (e *Endpoint) Tunnel(stream grpc.BidiStreamingServer[wire.Frame, wire.Frame
 		e.mu.Unlock()
 	}
 
+	life := b.life
+	if life == nil {
+		life = lifecycle.New()
+	}
+	authCtx, stopAuth := context.WithCancel(stream.Context())
+	defer stopAuth()
+	a := life.Begin(authCtx)
+	stopBind := context.AfterFunc(b.run, stopAuth)
+	grant := e.clientName
+	var until time.Time
+	var err error
+	if e.verify != nil {
+		p, ok := peer.FromContext(stream.Context())
+		var info credentials.TLSInfo
+		if ok {
+			info, ok = p.AuthInfo.(credentials.TLSInfo)
+		}
+		tokens := metadata.ValueFromIncomingContext(stream.Context(), "authorization")
+		if !ok || !info.State.HandshakeComplete || len(tokens) != 1 || !strings.HasPrefix(tokens[0], "Bearer ") || !validBearer(strings.TrimPrefix(tokens[0], "Bearer ")) {
+			err = errors.New("invalid bearer")
+		} else {
+			check, cancel := context.WithTimeout(a, 10*time.Second)
+			grant, until, err = e.verify(check, strings.TrimPrefix(tokens[0], "Bearer "))
+			if check.Err() != nil {
+				err = check.Err()
+			}
+			cancel()
+			if grant == "" {
+				err = errors.New("missing grant")
+			}
+		}
+	}
+	if err == nil {
+		err = a.Authorize(grant, until)
+	}
+	stopBind()
+	if err != nil {
+		a.Finish("denied")
+		release()
+		return status.Error(codes.PermissionDenied, "admission denied")
+	}
 	if err := stream.SendHeader(metadata.Pairs(admittedHeader, "1")); err != nil {
+		a.Complete(err)
 		release()
 		return err
 	}
-	ctx, interrupt := context.WithCancelCause(stream.Context())
+	ctx, interrupt := context.WithCancelCause(a)
 	stop := context.AfterFunc(b.run, func() { interrupt(context.Canceled) })
 	defer func() { stop(); interrupt(context.Canceled) }()
 	// Returning from the RPC interrupts flow-controlled server I/O. Let the
@@ -161,7 +241,9 @@ func (e *Endpoint) Tunnel(stream grpc.BidiStreamingServer[wire.Frame, wire.Frame
 	done := make(chan error, 1)
 	go func() {
 		defer release()
-		done <- serveSession(ctx, b.row, stream, b.sessions, interrupt)
+		result := serveSession(ctx, b.row, stream, b.sessions, interrupt)
+		a.Complete(result)
+		done <- result
 	}()
 	select {
 	case err := <-done:

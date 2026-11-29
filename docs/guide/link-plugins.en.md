@@ -179,6 +179,8 @@ From the repository root run `go -C link/cloudflared test -race ./...`. For the 
 
 ## A device plugin and a plugin embedded in a Go cloud service
 
+Use `RegisterBearer(server, verifier)` on a server-authenticated TLS ingress. The verifier returns a public grant and online deadline before the admission header is sent. The client reads its scoped bearer through `credentialService.acquire(address)` and verifies the server using `caFile`. `Endpoint.BindManaged(row, name)` publishes server-side controls. Close an anonymous h2c stream by handle. [Local controls and cursors](../../link/lifecycle/README.md)
+
 For an anonymous h2c ingress, create `server, endpoint := grpclink.NewPlainServer()`, bind the endpoint to its row and serve it on a dedicated listener. This server registers only `Tunnel`. Configure the matching client with `{"address":"127.0.0.1:7443","plaintext":true}`. Any reachable client may occupy the slot and access services exported to that session. The dialer waits for the admission header. Cloud directory settings and TLS credentials are rejected for plaintext.
 
 The device calls `jobs.submitJob` on the cloud plugin. That plugin submits the job to the application's in-process scheduler and calls the device's progress callback over the same gRPC stream. The cloud service also serves its ordinary gRPC health RPC on the same port. Unloading just the embedded plugin withdraws the rutis service while the scheduler and health RPC keep running. [Cloud application and embedded plugin](../../link/grpc/example/cloud/main.go) · [Device plugin](../../link/grpc/example/device/main.go)

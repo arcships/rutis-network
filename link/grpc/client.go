@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"os"
 	"slices"
 	"strconv"
@@ -56,6 +57,8 @@ func (id Identity) tlsConfig(requireCert bool) (*tls.Config, error) {
 }
 
 type ClientConfig struct {
+	CredentialService string `json:"credentialService,omitempty"`
+	LifecycleService  string `json:"lifecycleService,omitempty"`
 	Identity
 	Plaintext  bool         `json:"plaintext,omitempty"`
 	Cloud      *CloudConfig `json:"cloud,omitempty"`
@@ -71,7 +74,7 @@ var ClientPlugin = rutis.Define(rutis.Plugin[ClientConfig]{
 		"oneOf": []map[string]any{
 			{"required": []string{"plaintext"}, "properties": map[string]any{"plaintext": map[string]any{"const": true}, "cloud": false, "caFile": false, "certFile": false, "keyFile": false, "serverName": false}},
 			{"required": []string{"caFile"}, "properties": map[string]any{"plaintext": map[string]any{"const": false}}, "anyOf": []map[string]any{
-				{"required": []string{"certFile", "keyFile"}},
+				{"required": []string{"certFile", "keyFile"}}, {"required": []string{"credentialService"}},
 				{"required": []string{"cloud"}, "properties": map[string]any{"cloud": map[string]any{"required": []string{"bearerFile"}}}},
 			}},
 		},
@@ -85,7 +88,7 @@ var ClientPlugin = rutis.Define(rutis.Plugin[ClientConfig]{
 				"load":         map[string]any{"type": "integer", "minimum": 0, "maximum": 100},
 				"capabilities": map[string]any{"type": "array", "maxItems": 32, "items": map[string]any{"type": "string"}},
 			}},
-			"address":    map[string]any{"type": "string", "minLength": 1},
+			"credentialService": map[string]any{"type": "string"}, "lifecycleService": map[string]any{"type": "string"}, "address": map[string]any{"type": "string", "minLength": 1},
 			"serverName": map[string]any{"type": "string", "minLength": 1},
 			"caFile":     map[string]any{"type": "string", "minLength": 1},
 			"certFile":   map[string]any{"type": "string", "minLength": 1},
@@ -101,6 +104,8 @@ var ClientPlugin = rutis.Define(rutis.Plugin[ClientConfig]{
 // Client manages the connection for one device row. An embedding plugin can
 // call Start, Stop and Status locally. Unloading the row always stops retries.
 type Client struct {
+	acquire            func(context.Context, string) (string, error)
+	life               *lifecycle.Row
 	row                context.Context
 	config             ClientConfig
 	sessions           tcp.Sessions
@@ -140,7 +145,23 @@ func MountClient(row *rutis.Ctx, cfg ClientConfig) (*Client, error) {
 	if err := row.Use("rutis/sessions", &sessions); err != nil {
 		return nil, err
 	}
-	c := &Client{row: row, config: cfg, sessions: sessions}
+	life, err := lifecycle.Bind(row, cfg.LifecycleService)
+	if err != nil {
+		return nil, err
+	}
+	c := &Client{life: life, row: row, config: cfg, sessions: sessions}
+	if cfg.CredentialService != "" {
+		if cfg.Plaintext || cfg.Cloud != nil || cfg.CertFile != "" || cfg.KeyFile != "" || !lifecycle.Isolated(row, cfg.CredentialService) {
+			return nil, errors.New("credentialService requires isolated direct TLS bearer configuration")
+		}
+		var svc struct {
+			Acquire func(context.Context, string) (string, error)
+		}
+		if err = row.Use(cfg.CredentialService, &svc); err != nil {
+			return nil, err
+		}
+		c.acquire = svc.Acquire
+	}
 	row.Effect(func(context.Context) error {
 		c.Stop()
 		return nil
@@ -170,7 +191,7 @@ func (c *Client) newConn() (*grpc.ClientConn, error) {
 		}
 		return newTransport(c.config.Address, insecure.NewCredentials())
 	}
-	return dial(c.config.Identity, c.config.Address, c.config.ServerName, c.config.Cloud == nil || c.config.Cloud.BearerFile == "")
+	return dial(c.config.Identity, c.config.Address, c.config.ServerName, c.acquire == nil && (c.config.Cloud == nil || c.config.Cloud.BearerFile == ""))
 }
 
 // DialControl opens the mTLS connection used by a regional agent or operator.
@@ -322,7 +343,29 @@ func retryDelay(code codes.Code, reason string, cloud bool, backoff time.Duratio
 	return backoff
 }
 
-func (c *Client) connect(parent context.Context, conn *grpc.ClientConn) error {
+func (c *Client) connect(parent context.Context, conn *grpc.ClientConn) (result error) {
+	grant := c.config.ServerName
+	if !c.config.Plaintext && grant == "" {
+		grant = c.config.Address
+	}
+	if c.config.Cloud != nil {
+		grant = c.config.Cloud.Pair
+	}
+	a, err := lifecycle.Start(parent, c.life, grant)
+	if err != nil {
+		return status.Error(codes.PermissionDenied, "grant revoked")
+	}
+	parent = a
+	defer func() { a.Complete(result) }()
+	if c.acquire != nil {
+		check, cancel := context.WithTimeout(parent, 10*time.Second)
+		token, acquireErr := c.acquire(check, c.config.Address)
+		cancel()
+		if acquireErr != nil || !validBearer(token) {
+			return status.Error(codes.Unauthenticated, "credential unavailable")
+		}
+		parent = metadata.AppendToOutgoingContext(parent, "authorization", "Bearer "+token)
+	}
 	timeout := 10 * time.Second
 	open := wire.NewLinkClient(conn).Tunnel
 	state := ClientStatus{}
