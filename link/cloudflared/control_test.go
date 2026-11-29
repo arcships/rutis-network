@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"net"
 	"net/http"
@@ -121,11 +122,30 @@ func TestProvidedTunnelTokenReachesOnlyConnectorChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := newControl(t.Context(), cfg, nil)
+	c.life = lifecycle.New()
 	defer c.Stop()
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
 	waitState(t, c, func(s snapshot) bool { return s.EdgeReady != nil && *s.EdgeReady })
+	first, _ := c.life.Control().WaitEvents(t.Context(), lifecycle.Cursor{})
+	if len(first.Active) != 1 || first.Active[0].Stage != "forwarding" {
+		t.Fatal(first)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if _, err := c.life.Control().Revoke(ctx, first.Cursor.Instance, "office", first.Revision); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := c.life.Control().WaitEvents(ctx, first.Cursor)
+	if len(after.Active) != 0 {
+		t.Fatal("child survived revocation")
+	}
+	if socket, err := net.DialTimeout("tcp", loopback(port), 100*time.Millisecond); err == nil {
+		socket.Close()
+		t.Fatal("revoked child still listening")
+	}
+
 }
 
 func fixture(t *testing.T, name, value string) string {

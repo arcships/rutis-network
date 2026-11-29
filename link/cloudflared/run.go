@@ -256,7 +256,7 @@ func (c *control) stream(ctx context.Context, conn net.Conn, binary string, p pr
 	if err := cmd.Start(); err != nil {
 		return errors.New("child-start-failed")
 	}
-	a.Attached()
+	a.Forwarding()
 	c.update(func(s *snapshot) { s.Process = "running" })
 	// The first EOF closes the whole link, including the other copy operation.
 	finish := sync.OnceFunc(func() {
@@ -417,7 +417,7 @@ func (c *control) runConnector(ctx context.Context, binary string) (resultErr er
 	if err := cmd.Start(); err != nil {
 		return errors.New("child-start-failed")
 	}
-	a.Attached()
+	a.Forwarding()
 	c.update(func(s *snapshot) { s.Phase, s.Process, s.RetryAt, s.LastError = "running", "running", "", "" })
 	result := errors.New("connector-exited")
 	if logs != nil {
@@ -432,6 +432,13 @@ func (c *control) runConnector(ctx context.Context, binary string) (resultErr er
 func (c *control) connector(ctx context.Context, binary string) error {
 	backoff := 500 * time.Millisecond
 	for ctx.Err() == nil {
+		grant := c.cfg.CredentialRef
+		if grant == "" {
+			grant = "connector"
+		}
+		if err := c.life.WaitAllowed(ctx, grant); err != nil {
+			return err
+		}
 		started := time.Now()
 		err := c.runConnector(ctx, binary)
 		if ctx.Err() != nil {
