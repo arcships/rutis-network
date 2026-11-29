@@ -351,6 +351,9 @@ func (c *Client) connect(parent context.Context, conn *grpc.ClientConn) (result 
 	if c.config.Cloud != nil {
 		grant = c.config.Cloud.Pair
 	}
+	if err := c.life.WaitAllowed(parent, grant); err != nil {
+		return err
+	}
 	a, err := lifecycle.Start(parent, c.life, grant)
 	if err != nil {
 		return status.Error(codes.PermissionDenied, "grant revoked")

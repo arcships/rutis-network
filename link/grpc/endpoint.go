@@ -250,7 +250,10 @@ func (e *Endpoint) Tunnel(stream grpc.BidiStreamingServer[wire.Frame, wire.Frame
 		return err
 	case <-ctx.Done():
 		err := context.Cause(ctx)
-		if errors.Is(err, io.EOF) || errors.Is(err, errSessionClosed) {
+		if errors.Is(err, lifecycle.ErrRevoked) || errors.Is(err, lifecycle.ErrExpired) {
+			return status.Error(codes.PermissionDenied, "grant ended")
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, lifecycle.ErrClosed) || errors.Is(err, errSessionClosed) {
 			return nil
 		}
 		return err
