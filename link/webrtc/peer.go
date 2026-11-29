@@ -40,12 +40,13 @@ func (urls *iceURLs) UnmarshalJSON(data []byte) error {
 }
 
 type grant struct {
-	RefreshAt  string      `json:"refreshAt,omitempty"`
-	RenewOf    string      `json:"renewOf,omitempty"`
-	AttemptID  string      `json:"attemptId"`
-	Role       string      `json:"role"`
-	ExpiresAt  string      `json:"expiresAt"`
-	IceServers []iceServer `json:"iceServers"`
+	OnlineUntil *string     `json:"onlineUntil,omitempty"`
+	RefreshAt   string      `json:"refreshAt,omitempty"`
+	RenewOf     string      `json:"renewOf,omitempty"`
+	AttemptID   string      `json:"attemptId"`
+	Role        string      `json:"role"`
+	ExpiresAt   string      `json:"expiresAt"`
+	IceServers  []iceServer `json:"iceServers"`
 }
 type description struct {
 	Type string `json:"type"`
@@ -231,6 +232,10 @@ func (c *control) renew(ctx context.Context, pc *rtc.PeerConnection, opts settin
 				backoff = min(2*backoff, 3*time.Second)
 			}
 		}
+		// A TURN renewal cannot renegotiate the session's authorization.
+		if next.OnlineUntil != nil && (root.OnlineUntil == nil || *next.OnlineUntil != *root.OnlineUntil) {
+			return errDenied
+		}
 		expires, err := time.Parse(time.RFC3339Nano, next.ExpiresAt)
 		refresh, parseErr := time.Parse(time.RFC3339Nano, next.RefreshAt)
 		if err != nil || parseErr != nil || !expires.After(time.Now()) || !refresh.After(at) || next.Role != root.Role ||
@@ -281,6 +286,16 @@ func (c *control) connect(run context.Context, opts settings, g *grant) error {
 	if err != nil || !expiry.After(time.Now()) {
 		return errGrant
 	}
+	var onlineUntil time.Time
+	if g.OnlineUntil != nil {
+		onlineUntil, err = time.Parse(time.RFC3339Nano, *g.OnlineUntil)
+		if err != nil {
+			return errGrant
+		}
+		if !time.Now().Before(onlineUntil) {
+			return errDenied
+		}
+	}
 	cfg, err := rtcConfig(g, opts.Policy)
 	if err != nil {
 		return err
@@ -294,6 +309,10 @@ func (c *control) connect(run context.Context, opts settings, g *grant) error {
 	defer pc.Close()
 	ctx, cancel := context.WithCancelCause(run)
 	defer cancel(errClosed)
+	if !onlineUntil.IsZero() {
+		timer := time.AfterFunc(time.Until(onlineUntil), func() { cancel(errDenied) })
+		defer timer.Stop()
+	}
 	setup, finish := context.WithDeadline(ctx, expiry)
 	defer finish()
 	opened := make(chan *wire, 1)
@@ -303,7 +322,7 @@ func (c *control) connect(run context.Context, opts settings, g *grant) error {
 			cancel(errProtocol)
 			return
 		}
-		w := newWire(ctx, cancel, dc)
+		w := newWire(ctx, cancel, dc, onlineUntil)
 		dc.OnOpen(func() {
 			select {
 			case opened <- w:
@@ -347,6 +366,9 @@ func (c *control) connect(run context.Context, opts settings, g *grant) error {
 		}
 		return context.Cause(setup)
 	case w := <-opened:
+		if err := w.authorized(); err != nil {
+			return err
+		}
 		if setup.Err() != nil || !time.Now().Before(expiry) {
 			return errGrant
 		}

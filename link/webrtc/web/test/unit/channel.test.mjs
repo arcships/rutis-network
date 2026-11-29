@@ -128,6 +128,24 @@ test('stopping a pending pairing ignores late replies; denial fails before sessi
   await link.stop()
 })
 
+test('expired online authorization fences a resumed channel before mount', async () => {
+  const life = new AbortController()
+  const wire = attachChannel({ readyState: 'open', bufferedAmount: 0 }, life, Date.now() - 1)
+  await assert.rejects(
+    wire.serve(
+      {
+        open() {
+          assert.fail('expired grant opened a session')
+        },
+      },
+      16384,
+      () => {},
+    ),
+    /pairing-denied/,
+  )
+  assert.equal(life.signal.reason.message, 'pairing-denied')
+})
+
 test('an oversized send closes the wire before emitting a record', async () => {
   const lifetime = new AbortController()
   const wire = attachChannel(

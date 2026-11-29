@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/arcships/rutis-network/link/tcp"
 	rtc "github.com/pion/webrtc/v4"
@@ -21,20 +22,21 @@ var errClosed = errors.New("channel-closed")
 // The ordered channel allows one unacknowledged message in each direction.
 // The receive callback never waits for a rutis RPC or a send acknowledgment.
 type wire struct {
-	channel    *rtc.DataChannel
-	ctx        context.Context
-	cancel     context.CancelCauseFunc
-	mu         sync.Mutex
-	partial    []byte
-	delivering bool
-	ack        chan struct{}
-	messages   chan []byte
-	drained    chan struct{}
-	writer     sync.Mutex
+	onlineUntil time.Time
+	channel     *rtc.DataChannel
+	ctx         context.Context
+	cancel      context.CancelCauseFunc
+	mu          sync.Mutex
+	partial     []byte
+	delivering  bool
+	ack         chan struct{}
+	messages    chan []byte
+	drained     chan struct{}
+	writer      sync.Mutex
 }
 
-func newWire(ctx context.Context, cancel context.CancelCauseFunc, dc *rtc.DataChannel) *wire {
-	w := &wire{ctx: ctx, cancel: cancel, channel: dc, messages: make(chan []byte, 1), drained: make(chan struct{}, 1)}
+func newWire(ctx context.Context, cancel context.CancelCauseFunc, dc *rtc.DataChannel, onlineUntil time.Time) *wire {
+	w := &wire{onlineUntil: onlineUntil, ctx: ctx, cancel: cancel, channel: dc, messages: make(chan []byte, 1), drained: make(chan struct{}, 1)}
 	dc.SetBufferedAmountLowThreshold(highWater / 2)
 	dc.OnBufferedAmountLow(func() {
 		select {
@@ -52,10 +54,18 @@ func newWire(ctx context.Context, cancel context.CancelCauseFunc, dc *rtc.DataCh
 	return w
 }
 
+// Check wall time on delivery as timers can be delayed during suspension.
+func (w *wire) authorized() error {
+	if !w.onlineUntil.IsZero() && !time.Now().Before(w.onlineUntil) {
+		w.cancel(errDenied)
+	}
+	return context.Cause(w.ctx)
+}
+
 func (w *wire) take(record []byte) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if len(record) == 0 || len(record) > recordLimit || w.ctx.Err() != nil {
+	if len(record) == 0 || len(record) > recordLimit || w.authorized() != nil {
 		return false
 	}
 	switch record[0] {
@@ -136,6 +146,9 @@ func (w *wire) send(data []byte, limit int) (err error) {
 			w.ack = ack
 			w.mu.Unlock()
 		}
+		if err = w.authorized(); err != nil {
+			return err
+		}
 		if err = w.channel.Send(record); err != nil {
 			return err
 		}
@@ -164,7 +177,7 @@ func (w *wire) serve(row context.Context, sessions tcp.Sessions, limit int, conn
 	}
 	opened := make(chan mount)
 	go func() {
-		if w.ctx.Err() != nil {
+		if w.authorized() != nil {
 			return
 		}
 		near, err := sessions.Open(row, tcp.Far{
@@ -193,7 +206,7 @@ func (w *wire) serve(row context.Context, sessions tcp.Sessions, limit int, conn
 		near = result.near
 	}
 	defer func() { w.cancel(err); end(near) }()
-	if w.ctx.Err() == nil {
+	if w.authorized() == nil {
 		connected()
 	}
 	for {
@@ -201,6 +214,9 @@ func (w *wire) serve(row context.Context, sessions tcp.Sessions, limit int, conn
 		case <-w.ctx.Done():
 			return context.Cause(w.ctx)
 		case data := <-w.messages:
+			if err := w.authorized(); err != nil {
+				return err
+			}
 			if err := near.Receive(w.ctx, data); err != nil {
 				return err
 			}

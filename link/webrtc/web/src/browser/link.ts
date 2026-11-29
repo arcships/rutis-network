@@ -83,6 +83,9 @@ async function connect(
   const expiry = Date.parse(grant.expiresAt)
   const remaining = expiry - Date.now()
   if (!(remaining > 0)) throw Error('invalid-grant')
+  const onlineUntil = grant.onlineUntil == null ? Infinity : Date.parse(grant.onlineUntil)
+  if (Number.isNaN(onlineUntil)) throw Error('invalid-grant')
+  if (Date.now() >= onlineUntil) throw Error('pairing-denied')
   const pc = new RTCPeerConnection({
     iceServers: serversFor(grant, config.iceTransportPolicy),
     iceTransportPolicy: config.iceTransportPolicy,
@@ -95,6 +98,13 @@ async function connect(
   let wire: ReturnType<typeof attachChannel> | undefined,
     disconnected: number | undefined,
     statsTimer: number | undefined
+  let onlineTimer: ReturnType<typeof setTimeout> | undefined
+  function expireOnline() {
+    const left = onlineUntil - Date.now()
+    if (left <= 0) life.abort(Error('pairing-denied'))
+    else if (Number.isFinite(left)) onlineTimer = setTimeout(expireOnline, Math.min(left, 2147483647))
+  }
+  expireOnline()
   const attached = Promise.withResolvers<ReturnType<typeof attachChannel>>()
   const timeout = setTimeout(() => life.abort(Error('invalid-grant')), Math.min(remaining, 2147483647))
   function attach(dc: RTCDataChannel) {
@@ -109,7 +119,7 @@ async function connect(
       life.abort(Error('incompatible-channel'))
       return
     }
-    wire = attachChannel(dc, life)
+    wire = attachChannel(dc, life, onlineUntil)
     attached.resolve(wire)
   }
   pc.ondatachannel = (e) =>
@@ -233,6 +243,7 @@ async function connect(
           backoff = Math.min(backoff * 2, 3000)
         }
       }
+      if (next.onlineUntil != null && next.onlineUntil !== grant.onlineUntil) throw Error('pairing-denied')
       const remaining = Date.parse(next.expiresAt) - Date.now()
       if (
         typeof next.attemptId !== 'string' ||
@@ -276,6 +287,7 @@ async function connect(
     life.abort(Error('channel-closed'))
     clearTimeout(timeout)
     clearTimeout(disconnected)
+    clearTimeout(onlineTimer)
     clearInterval(statsTimer)
     parent.removeEventListener('abort', stop)
     pc.close()

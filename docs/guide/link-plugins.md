@@ -33,6 +33,8 @@
 
 ## WebRTC 浏览器与原生连接
 
+可信信令方可在首次配对授权中提供 RFC 3339 时间 `onlineUntil`。Pion 和浏览器到期以 `pairing-denied` 终止，并在交付业务数据前复核期限。`expiresAt` 继续约束协商。TURN 续期可省略 `onlineUntil` 或重复原值。新的在线授权通过一次新配对接入。
+
 网页可与另一网页或原生宿主双向调用 rutis 服务。`go:link-webrtc` 和页面适配器都支持自动连接、动态改配、直连和强制 TURN 中继。配对信令可复用应用现有登录，示例提供 HTTP 信令，支持在同一会话内续签临时 TURN 凭据。[构建、配置、运行示例和管理接口](../design/08-link-webrtc.md)
 
 ## Go 版 libp2p

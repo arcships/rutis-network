@@ -33,6 +33,8 @@ Install the independent Go plugin at both ends. One row listens for WSS and the 
 
 ## WebRTC browser and native connections
 
+A trusted signaling provider can add an RFC 3339 `onlineUntil` timestamp to the initial pairing grant. Both Pion and the browser stop the attempt with `pairing-denied` at expiry and check the deadline before application delivery. `expiresAt` keeps its negotiation meaning. A TURN renewal can omit `onlineUntil` or repeat the original value. Grant a new attempt to establish a new session authorization.
+
 Pages can call rutis services on another page or a native host in both directions. The `go:link-webrtc` plugin and browser adapter support automatic connection, runtime controls, direct ICE paths and forced TURN. Pairing can use the application’s existing login. The example includes HTTP signaling and renews temporary TURN credentials on the existing session. [Build, configure, run and manage a link](../design/08-link-webrtc.en.md)
 
 ## Go libp2p

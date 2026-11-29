@@ -7,6 +7,7 @@ export interface IceServer {
 export interface Grant {
   attemptId: string
   expiresAt: string
+  onlineUntil?: string
   role: 'offerer' | 'answerer'
   iceServers?: IceServer[]
   refreshAt?: string
