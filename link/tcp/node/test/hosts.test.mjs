@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash, randomUUID, X509Certificate } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createConnection, createServer } from 'node:net'
@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import { rootCertificates } from 'node:tls'
 import dial from '../../dial.ts'
+import { manager } from './fixtures/manager.mjs'
 import { exec, row, setup, startHost } from './fixtures/hosts.mjs'
 
 test('Go and TypeScript clients, mTLS admission, chunked echo, row unload and reconnection', async (t) => {
@@ -184,4 +185,148 @@ test('unloading during initial backoff cancels the next TCP connection', { timeo
   await host.rootCall('rutis/loader.remove', ['dial'], 10000)
   await delay(1100)
   assert.equal(attempts, 1)
+})
+
+test('Go and Node redeem separate invitations and enroll keys before acknowledged mTLS RPC', async (t) => {
+  const env = await setup(t),
+    marker = randomUUID(),
+    { cert, key } = env.identity
+  const pin = {
+    algorithm: 'sha256-spki',
+    hex: createHash('sha256')
+      .update(new X509Certificate(await readFile(cert)).publicKey.export({ format: 'der', type: 'spki' }))
+      .digest('hex'),
+  }
+  const ca = join(env.dir, 'issuer.pem'),
+    caKey = join(env.dir, 'issuer.key')
+  await exec('openssl', [
+    'req',
+    '-x509',
+    '-newkey',
+    'rsa:2048',
+    '-nodes',
+    '-days',
+    '1',
+    '-subj',
+    '/CN=issuer',
+    '-addext',
+    'basicConstraints=critical,CA:TRUE',
+    '-addext',
+    'keyUsage=critical,keyCertSign',
+    '-keyout',
+    caKey,
+    '-out',
+    ca,
+  ])
+  async function listen(id, config) {
+    const host = await startHost(env, id, [
+      row('accept', 'go:link-tcp-listen', { port: 0, ...config }),
+      row('beacon', 'test/fixtures/witness.mjs', { proof: marker }),
+    ])
+    return Number((await host.waitFor(/link\/tcp listening 127\.0\.0\.1:(\d+)/))[1])
+  }
+  const service = { mode: 'tls', clientAuth: 'none', cert, key }
+  const ports = {}
+  for (const mode of ['invite', 'enroll']) {
+    ports[mode] = await listen('srv-' + mode, {
+      security: service,
+      admission: {
+        mode,
+        audience: 'office',
+        grantDir: env.dir,
+        ...(mode === 'enroll' ? { issuerCert: ca, issuerKey: caKey } : {}),
+      },
+    })
+  }
+  const mtls = await listen('srv-mtls', {
+    ca,
+    cert,
+    key,
+    admission: { mode: 'open', grantDir: env.dir, audience: 'office' },
+  })
+  for (const [id, plugin] of [
+    ['go', 'go:link-tcp-dial'],
+    ['node', '../dial.ts'],
+  ]) {
+    const enrollmentKey = join(env.dir, id + '-new.key'),
+      certificateOut = join(env.dir, id + '-new.pem')
+    await exec('openssl', ['genpkey', '-algorithm', 'ED25519', '-out', enrollmentKey])
+    for (const mode of ['invite', 'enroll']) {
+      const proof = randomBytes(32),
+        proofFile = join(env.dir, id + mode + '.proof'),
+        stem = createHash('sha256').update(proof).digest('hex')
+      await writeFile(proofFile, proof, { mode: 0o600 })
+      await writeFile(
+        join(env.dir, stem + '.json'),
+        JSON.stringify({
+          id,
+          audience: 'office',
+          operation: mode,
+          expiresAt: new Date(Date.now() + 3600000),
+        }),
+      )
+      const config = {
+        port: ports[mode],
+        security: { mode: 'tls', pin },
+        admission: {
+          mode,
+          proofFile,
+          ...(mode === 'enroll' ? { issuerCert: ca, enrollmentKey, certificateOut } : {}),
+        },
+      }
+      const client = await startHost(env, id + '-' + mode, [row('dial', plugin, config)])
+      if (mode === 'invite') await client.call(marker)
+      else {
+        await client.waitFor(/dial: running/)
+        assert.ok(
+          new X509Certificate(await readFile(certificateOut)).subject.split('\n').includes('CN=' + id),
+        )
+      }
+      const replay = await startHost(env, id + '-replay-' + mode, [row('dial', plugin, config)])
+      await replay.waitFor(/admission-denied/)
+    }
+    const admitted = await startHost(env, id + '-mtls', [
+      row('dial', plugin, {
+        port: mtls,
+        ca: cert,
+        cert: certificateOut,
+        key: enrollmentKey,
+        admission: { mode: 'open' },
+      }),
+    ])
+    await admitted.call(marker)
+  }
+})
+
+test('isolated control closes one anonymous client and preserves the other', async (t) => {
+  const env = await setup(t),
+    service = 'private-life',
+    isolate = { [service]: 'local' },
+    marker = randomUUID()
+  const ui = manager(env, 'life', service, isolate),
+    security = { mode: 'plain' }
+  const server = await startHost(env, 'server', [
+    { ...row('accept', 'go:link-tcp-listen', { port: 0, security, lifecycleService: service }), isolate },
+    ui.ui,
+    row('beacon', 'test/fixtures/witness.mjs', { proof: marker }),
+  ])
+  const port = Number((await server.waitFor(/link\/tcp listening 127\.0\.0\.1:(\d+)/))[1])
+  await server.waitFor(/management socket ready/)
+  const first = await startHost(env, 'first', [row('dial', 'go:link-tcp-dial', { port, security })])
+  await first.call(marker)
+  const before = await ui.invoke('waitEvents', {}),
+    id = before.active[0].connection
+  const second = await startHost(env, 'second', [row('dial', '../dial.ts', { port, security })])
+  await second.call(marker)
+  await ui.invoke('close', before.cursor.instance, id)
+  const after = await ui.invoke('waitEvents', before.cursor)
+  assert.equal(
+    after.events.filter((e) => e.stage === 'ended' && e.connection === id && e.reason === 'closed').length,
+    1,
+  )
+  await second.call(marker)
+  assert.equal(after.active.length, 1)
+  const third = await startHost(env, 'third', [row('dial', 'go:link-tcp-dial', { port, security })])
+  await third.call(marker)
+  await assert.rejects(second.rootCall(service + '.waitEvents', [{}]), /no row provides/)
 })

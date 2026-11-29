@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,10 +12,12 @@ import (
 
 // Only the exported methods of control are published by the Go SDK.
 type control struct {
-	row      context.Context
-	config   config
-	sessions Sessions
-	dial     bool
+	credentials func(context.Context, string) (tlsMaterial, error)
+	life        *lifecycle.Row
+	row         context.Context
+	config      config
+	sessions    Sessions
+	dial        bool
 
 	// Serialize lifecycle changes through cancellation and worker exit.
 	// Network callbacks take only mu, so a command can wait for them here.
@@ -57,7 +60,7 @@ func newControl(row context.Context, cfg config, sessions Sessions, dial bool, o
 		role = "dial"
 	}
 	c := &control{
-		row: row, config: cfg, sessions: sessions, dial: dial,
+		life: lifecycle.New(), row: row, config: cfg, sessions: sessions, dial: dial,
 		instance: rand.Text(), changed: make(chan struct{}),
 		state: snapshot{Role: role, Desired: "stopped", Phase: "idle", Config: options},
 	}
