@@ -42,6 +42,12 @@ func safeReason(err error) failure {
 	if errors.As(err, &f) {
 		return f
 	}
+	if errors.Is(err, lifecycle.ErrRevoked) {
+		return failure("revoked")
+	}
+	if errors.Is(err, lifecycle.ErrExpired) {
+		return expired
+	}
 	if errors.Is(err, context.Canceled) {
 		return done
 	}
@@ -136,7 +142,11 @@ func dialWithRoots(ctx context.Context, address string, roots *x509.CertPool) (*
 }
 
 func (d *device) runDial(ctx, row context.Context) error {
+	var previous string
 	return d.retryDial(ctx, func() (bool, error) {
+		if err := d.life.WaitAllowed(ctx, previous); err != nil {
+			return false, err
+		}
 		life := d.life
 		if life == nil {
 			life = lifecycle.New()
@@ -147,6 +157,10 @@ func (d *device) runDial(ctx, row context.Context) error {
 		if err != nil {
 			return false, err
 		}
+		previous = c.GrantID
+		if previous == "" {
+			previous = d.cfg.LinkID
+		}
 		if err = d.authorize(a, c); err != nil {
 			return false, err
 		}
@@ -155,6 +169,9 @@ func (d *device) runDial(ctx, row context.Context) error {
 			return false, err
 		}
 		ok, err := d.connected(a, row, conn, c)
+		if cause := context.Cause(a); cause != nil {
+			err = cause
+		}
 		a.Complete(err)
 		return ok, err
 	})
@@ -180,7 +197,7 @@ func (d *device) retryDial(ctx context.Context, attempt func() (bool, error)) er
 				return err
 			}
 			refreshed = true
-		case transport, offline, unavailable, peerClosed, peerRestarted, oversized, ErrProviderUnavailable:
+		case failure("revoked"), transport, offline, unavailable, peerClosed, peerRestarted, oversized, ErrProviderUnavailable:
 		default:
 			return nil
 		}
