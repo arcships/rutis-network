@@ -21,6 +21,8 @@
 
 ## Go WebSocket
 
+WSS 可配置 `credentialService`。拨号端每次调用 `acquire(address)`，监听端预留名额并检查 Upgrade 后调用 `redeem(path, token)`。签发方在此方法内完成单次兑换，返回公开的 `grant` 和可选在线期限 `onlineUntil`。文件 bearer 的授权名为 `bearer`，匿名 WS 用连接句柄关闭。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
+
 匿名明文模式在两端都配置 `{"address":"ws://127.0.0.1:7443/rutis","anonymous":true}`。任何可达且协商 `rutis.5` 的客户端都可申请监听端的独占槽。拨号端省略 bearer，仍使用 Ping/Pong 和原有会话分帧。按开放范围配置监听地址和宿主服务隔离。
 
 两端均可安装独立的 Go 插件，一端监听 WSS，另一端验证证书并使用配对 token 拨号。宿主自带的 WebSocket 行可用作互通测试对端。[WSS 配置与双向 RPC 测试](../../link/websocket/README.zh-CN.md)

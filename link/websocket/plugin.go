@@ -6,8 +6,10 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,12 +26,14 @@ import (
 )
 
 type config struct {
-	Anonymous bool   `json:"anonymous,omitempty"`
-	Address   string `json:"address"`
-	TokenFile string `json:"tokenFile"`
-	CA        string `json:"ca,omitempty"`
-	Cert      string `json:"cert,omitempty"`
-	Key       string `json:"key,omitempty"`
+	LifecycleService  string `json:"lifecycleService,omitempty"`
+	CredentialService string `json:"credentialService,omitempty"`
+	Anonymous         bool   `json:"anonymous,omitempty"`
+	Address           string `json:"address"`
+	TokenFile         string `json:"tokenFile"`
+	CA                string `json:"ca,omitempty"`
+	Cert              string `json:"cert,omitempty"`
+	Key               string `json:"key,omitempty"`
 }
 
 var bearer = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
@@ -47,8 +51,14 @@ func (c config) endpoint() (*url.URL, string, error) {
 		u.Path = "/"
 	}
 	if c.Anonymous {
-		if c.TokenFile != "" || c.CA != "" || c.Cert != "" || c.Key != "" {
+		if c.CredentialService != "" || c.TokenFile != "" || c.CA != "" || c.Cert != "" || c.Key != "" {
 			return nil, "", errors.New("anonymous ws excludes token and TLS settings")
+		}
+		return u, "", nil
+	}
+	if c.CredentialService != "" {
+		if c.TokenFile != "" {
+			return nil, "", errors.New("choose one bearer source")
 		}
 		return u, "", nil
 	}
@@ -73,14 +83,42 @@ func schema(listen bool) map[string]any {
 	} else {
 		props["ca"] = text
 	}
+	props["credentialService"] = text
+	props["lifecycleService"] = text
 	props["anonymous"] = map[string]any{"type": "boolean"}
 	return map[string]any{"type": "object", "properties": props, "additionalProperties": false, "oneOf": []map[string]any{
 		{"required": required, "properties": map[string]any{"anonymous": map[string]any{"const": false}}},
+		{"required": append([]string{"credentialService"}, append([]string{"address"}, required[2:]...)...), "properties": map[string]any{"tokenFile": false, "anonymous": map[string]any{"const": false}}},
 		{"required": []string{"address", "anonymous"}, "properties": map[string]any{"anonymous": map[string]any{"const": true}, "tokenFile": false, "ca": false, "cert": false, "key": false}},
 	}}
 }
 
+type decision struct {
+	Grant       string    `json:"grant"`
+	OnlineUntil time.Time `json:"onlineUntil,omitempty"`
+}
+type bearerService struct {
+	Acquire func(context.Context, string) (string, error)
+	Redeem  func(context.Context, string, string) (decision, error)
+}
+
+func bearerSource(row *rutis.Ctx, c config) (*bearerService, error) {
+	if c.CredentialService == "" {
+		return nil, nil
+	}
+	if !lifecycle.Isolated(row, c.CredentialService) {
+		return nil, errors.New("credentialService requires isolate")
+	}
+	var s bearerService
+	if err := row.Use(c.CredentialService, &s); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
 type listener struct {
+	life         *lifecycle.Row
+	provider     *bearerService
 	anonymous    bool
 	path         string
 	tokenSum     [sha256.Size]byte
@@ -96,13 +134,18 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	var proof string
 	if !l.anonymous {
 		scheme, value, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		sum := sha256.Sum256([]byte(strings.TrimLeft(value, " ")))
-		if !ok || !strings.EqualFold(scheme, "Bearer") || len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(sum[:], l.tokenSum[:]) != 1 {
+		if !ok || !strings.EqualFold(scheme, "Bearer") || len(r.Header.Values("Authorization")) != 1 || !bearer.MatchString(strings.TrimLeft(value, " ")) || l.provider == nil && subtle.ConstantTimeCompare(sum[:], l.tokenSum[:]) != 1 {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+	}
+	if !l.anonymous {
+		_, proof, _ = strings.Cut(r.Header.Get("Authorization"), " ")
+		proof = strings.TrimLeft(proof, " ")
 	}
 	// Gorilla reads the first field line for both parsing and negotiation.
 	if offers := r.Header.Values("Sec-WebSocket-Protocol"); len(offers) > 1 {
@@ -123,10 +166,52 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "listener stopped", http.StatusServiceUnavailable)
 		return
 	}
+	life := l.life
+	if life == nil {
+		life = lifecycle.New()
+	}
+	a := life.Begin(l.ctx)
+	defer a.Finish("closed")
+	var grant string
+	var until time.Time
+	if !l.anonymous {
+		grant = "bearer"
+	}
+	if l.provider != nil {
+		// Complete the local Upgrade preconditions before consuming a one-use grant.
+		nonce, e := base64.StdEncoding.DecodeString(r.Header.Get("Sec-WebSocket-Key"))
+		if r.Method != "GET" || !websocket.IsWebSocketUpgrade(r) || r.Header.Get("Sec-WebSocket-Version") != "13" || len(r.Header.Values("Sec-WebSocket-Key")) != 1 || e != nil || len(nonce) != 16 {
+			http.Error(w, "invalid upgrade", 400)
+			return
+		}
+		if origin := r.Header.Values("Origin"); len(origin) != 0 {
+			u, e := url.Parse(origin[0])
+			if len(origin) != 1 || e != nil || !strings.EqualFold(u.Host, r.Host) {
+				http.Error(w, "forbidden", 403)
+				return
+			}
+		}
+		check, cancel := context.WithTimeout(a, 5*time.Second)
+		d, err := l.provider.Redeem(check, l.path, proof)
+		if check.Err() != nil {
+			err = check.Err()
+		}
+		cancel()
+		if err != nil || d.Grant == "" {
+			http.Error(w, "forbidden", 403)
+			return
+		}
+		grant, until = d.Grant, d.OnlineUntil
+	}
+	if a.Authorize(grant, until) != nil {
+		http.Error(w, "forbidden", 403)
+		return
+	}
 	upgrade := websocket.Upgrader{Subprotocols: []string{protocol}, HandshakeTimeout: 5 * time.Second}
 	conn, err := upgrade.Upgrade(w, r, nil)
 	if err == nil {
-		_ = serveSession(l.ctx, l.row, conn, l.sessions, l.pingInterval)
+		err = serveSession(a, l.row, conn, l.sessions, l.pingInterval)
+		a.Complete(err)
 	}
 }
 
@@ -148,6 +233,14 @@ var Listen = rutis.Define(rutis.Plugin[config]{
 			}
 			identity = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}}
 		}
+		provider, err := bearerSource(row, cfg)
+		if err != nil {
+			return err
+		}
+		life, err := lifecycle.Bind(row, cfg.LifecycleService)
+		if err != nil {
+			return err
+		}
 		var sessions tcp.Sessions
 		if err = row.Use("rutis/sessions", &sessions); err != nil {
 			return err
@@ -164,7 +257,7 @@ var Listen = rutis.Define(rutis.Plugin[config]{
 			return err
 		}
 		ctx, cancel := context.WithCancel(row)
-		l := &listener{anonymous: cfg.Anonymous, path: u.EscapedPath(), tokenSum: sha256.Sum256([]byte(token)), sessions: sessions, ctx: ctx, row: row, pingInterval: pingInterval}
+		l := &listener{life: life, provider: provider, anonymous: cfg.Anonymous, path: u.EscapedPath(), tokenSum: sha256.Sum256([]byte(token)), sessions: sessions, ctx: ctx, row: row, pingInterval: pingInterval}
 		server := &http.Server{
 			Handler:           l,
 			TLSConfig:         identity,
@@ -272,6 +365,14 @@ var Dial = rutis.Define(rutis.Plugin[config]{
 		if err != nil {
 			return err
 		}
+		provider, err := bearerSource(row, cfg)
+		if err != nil {
+			return err
+		}
+		life, err := lifecycle.Bind(row, cfg.LifecycleService)
+		if err != nil {
+			return err
+		}
 		var sessions tcp.Sessions
 		if err = row.Use("rutis/sessions", &sessions); err != nil {
 			return err
@@ -280,14 +381,33 @@ var Dial = rutis.Define(rutis.Plugin[config]{
 			const initial = 500 * time.Millisecond
 			backoff := initial
 			for ctx.Err() == nil {
-				conn, minimum, err := dial(ctx, u.String(), token, identity)
+				grant := "bearer"
+				if cfg.Anonymous {
+					grant = ""
+				}
+				a, err := lifecycle.Start(ctx, life, grant)
+				if err != nil {
+					return err
+				}
+				current := token
+				if provider != nil {
+					check, cancel := context.WithTimeout(a, 5*time.Second)
+					current, err = provider.Acquire(check, u.String())
+					cancel()
+					if err != nil || !bearer.MatchString(current) {
+						a.Finish("provider-unavailable")
+						return errors.New("bearer unavailable")
+					}
+				}
+				conn, minimum, err := dial(a, u.String(), current, identity)
 				if err == nil {
 					opened := time.Now()
-					err = serveSession(ctx, row, conn, sessions, pingInterval)
+					err = serveSession(a, row, conn, sessions, pingInterval)
 					if time.Since(opened) >= time.Minute {
 						backoff = initial
 					}
 				}
+				a.Complete(err)
 				if errors.Is(err, errIncompatible) {
 					return err
 				}
