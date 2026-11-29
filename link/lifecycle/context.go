@@ -47,6 +47,11 @@ func (a *Attempt) Complete(err error) {
 	if errors.Is(err, context.Canceled) {
 		reason = "stopped"
 	}
+	if errors.Is(err, ErrRevoked) {
+		reason = "revoked"
+	} else if errors.Is(err, ErrExpired) {
+		reason = "online-expired"
+	}
 	a.Finish(reason)
 }
 func (a *Attempt) Join(done <-chan error) <-chan error {
