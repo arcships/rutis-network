@@ -81,11 +81,7 @@ func schema(dial bool) map[string]any {
 	if !dial {
 		props["bindHost"] = text
 	}
-	admissionFields := map[string]any{"mode": map[string]any{"enum": []string{"open", "invite", "enroll"}}}
-	for _, key := range []string{"audience", "grantDir", "proofFile", "issuerCert", "issuerKey", "enrollmentKey", "certificateOut"} {
-		admissionFields[key] = text
-	}
-	props["admission"] = map[string]any{"type": "object", "required": []string{"mode"}, "properties": admissionFields, "additionalProperties": false}
+	props["admission"] = admissionSchema()
 	props["credentialService"] = text
 	props["lifecycleService"] = text
 	props["security"] = securitySchema(dial)
@@ -226,4 +222,13 @@ func (s settings) patch(fields map[string]any, dial bool) (settings, error) {
 		}
 	}
 	return s, s.target.validate(dial)
+}
+
+func admissionSchema() map[string]any {
+	text := map[string]any{"type": "string", "minLength": 1}
+	admissionFields := map[string]any{"mode": map[string]any{"enum": []string{"open", "invite", "enroll"}}}
+	for _, key := range []string{"audience", "grantDir", "proofFile", "issuerCert", "issuerKey", "enrollmentKey", "certificateOut"} {
+		admissionFields[key] = text
+	}
+	return map[string]any{"type": "object", "required": []string{"mode"}, "properties": admissionFields, "additionalProperties": false}
 }

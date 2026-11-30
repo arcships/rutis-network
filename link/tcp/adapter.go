@@ -134,39 +134,26 @@ type tlsMaterial struct {
 }
 
 func (c *control) identity(ctx context.Context) (*tls.Config, error) {
-	var cfg *tls.Config
-	var err error
-	if c.credentials != nil {
-		role := "dial"
-		if !c.dial {
-			role = "listen"
-		}
-		acquire, cancel := context.WithTimeout(ctx, handshakeTimeout)
-		defer cancel()
-		m, e := c.credentials(acquire, role)
-		if e != nil || acquire.Err() != nil {
-			return nil, errCredentials
-		}
-		pair, e := tls.X509KeyPair(m.Cert, m.Key)
-		pool := x509.NewCertPool()
-		if e != nil || !pool.AppendCertsFromPEM(m.CA) {
-			return nil, errCredentials
-		}
-		cfg = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, RootCAs: pool, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert, SessionTicketsDisabled: true}
-	} else if policy := c.config.Security; policy != nil {
-		cfg, err = policy.tlsConfig(c.dial)
-	} else {
-		cfg, err = LoadTLSCredentials(c.config.CA, c.config.Cert, c.config.Key)
+	if c.credentials == nil {
+		return c.config.fileIdentity(c.dial)
 	}
-	if err == nil && c.config.Admission != nil {
-		if cfg == nil {
-			return nil, incompatible
-		}
-		cfg.MinVersion = tls.VersionTLS13
-		cfg.NextProtos = []string{admissionALPN}
-		cfg.SessionTicketsDisabled = true
+	role := "dial"
+	if !c.dial {
+		role = "listen"
 	}
-	return cfg, err
+	acquire, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	m, e := c.credentials(acquire, role)
+	if e != nil || acquire.Err() != nil {
+		return nil, errCredentials
+	}
+	pair, e := tls.X509KeyPair(m.Cert, m.Key)
+	pool := x509.NewCertPool()
+	if e != nil || !pool.AppendCertsFromPEM(m.CA) {
+		return nil, errCredentials
+	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, RootCAs: pool, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert, SessionTicketsDisabled: true}
+	return c.config.negotiation(cfg, nil)
 }
 
 // openDial admits a fresh socket and attaches it to the row's session service.

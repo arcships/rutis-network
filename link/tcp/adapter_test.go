@@ -263,3 +263,31 @@ func TestEncryptionOnlyNeverAcceptsAcknowledgedAdmission(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestListenerReportsHandshakeFailureWhileRowIsRunning(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, client := testTLSConfigs(t)
+	client.Certificates = nil
+	client.MaxVersion = tls.VersionTLS12
+	c := newControl(ctx, config{}, Sessions{}, false, settings{})
+	done := make(chan struct{})
+	go func() { defer close(done); c.accept(ctx, ln, server, 1) }()
+	defer func() { cancel(); <-done }()
+	socket, err := tls.Dial("tcp", ln.Addr().String(), client)
+	if err == nil {
+		socket.Close()
+		t.Fatal("expected certificate rejection")
+	}
+	s, err := c.Status()
+	for err == nil && s.LastError == "" {
+		s, err = c.WaitForChange(ctx, s.Cursor)
+	}
+	if err != nil || s.LastError == "" {
+		t.Fatalf("listener error was lost: %v %v", s, err)
+	}
+}
