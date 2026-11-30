@@ -34,6 +34,41 @@ func testListener(t *testing.T, interval time.Duration, sessions tcp.Sessions) (
 	return "wss" + strings.TrimPrefix(server.URL, "https") + "/rutis", &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 }
 
+func TestExplicitAnonymousUpgrade(t *testing.T) {
+	for _, cfg := range []config{{Address: "ws://localhost"}, {Address: "wss://localhost", Anonymous: true}, {Address: "ws://localhost", Anonymous: true, TokenFile: "private"}} {
+		if _, _, err := cfg.endpoint(); err == nil {
+			t.Fatal("mixed policies accepted")
+		}
+	}
+	opened := make(chan struct{}, 1)
+	l := &listener{anonymous: true, path: "/", ctx: t.Context(), row: t.Context(), pingInterval: pingInterval, sessions: tcp.Sessions{Open: func(context.Context, tcp.Far) (tcp.Near, error) {
+		opened <- struct{}{}
+		return tcp.Near{}, errors.New("fixture finished")
+	}}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, exists := r.Header["Authorization"]; exists {
+			t.Error("anonymous dial sent authorization")
+		}
+		l.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	cfg := config{Address: "ws" + strings.TrimPrefix(server.URL, "http"), Anonymous: true}
+	u, token, err := cfg.endpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _, err := dial(t.Context(), u.String(), token, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	select {
+	case <-opened:
+	case <-time.After(time.Second):
+		t.Fatal("missing session")
+	}
+}
+
 func TestAdmissionPrecedesSession(t *testing.T) {
 	var opens atomic.Int32
 	address, trusted := testListener(t, pingInterval, tcp.Sessions{Open: func(context.Context, tcp.Far) (tcp.Near, error) {

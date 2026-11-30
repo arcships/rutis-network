@@ -4,6 +4,7 @@ package wslink
 import (
 	"context"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,7 +56,7 @@ func serveSession(parent, row context.Context, conn *websocket.Conn, sessions tc
 		Send: func(data []byte) error {
 			writer.Lock()
 			defer writer.Unlock()
-			if err := ctx.Err(); err != nil {
+			if err := lifecycle.Check(ctx); err != nil {
 				return err
 			}
 			var err error
@@ -80,13 +81,14 @@ func serveSession(parent, row context.Context, conn *websocket.Conn, sessions tc
 			}
 		},
 	}
-	if err := ctx.Err(); err != nil {
+	if err := lifecycle.Check(ctx); err != nil {
 		return err
 	}
 	near, err := sessions.Open(row, far)
 	if err != nil {
 		return err
 	}
+	lifecycle.Attached(ctx)
 	// The reader owns both the control handlers and the read deadline.
 	resetDeadline := func() error { return conn.SetReadDeadline(time.Now().Add(3 * interval)) }
 	conn.SetPongHandler(func(string) error { return resetDeadline() })
@@ -140,6 +142,9 @@ func serveSession(parent, row context.Context, conn *websocket.Conn, sessions tc
 		if kind != websocket.TextMessage || !utf8.Valid(data) {
 			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseUnsupportedData, "expected UTF-8 text"), time.Now().Add(time.Second))
 			err = errIncompatible
+			break
+		}
+		if err = lifecycle.Check(ctx); err != nil {
 			break
 		}
 		if err = near.Receive(ctx, data); err != nil {
