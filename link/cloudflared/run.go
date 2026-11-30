@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"net"
 	"net/http"
@@ -40,7 +41,23 @@ func readSecret(path string) (string, error) {
 	return value, nil
 }
 
-func (p profile) readCredentials() (string, string, error) {
+func validSecret(value string) bool {
+	return len(value) > 0 && len(value) <= 16<<10 && strings.TrimSpace(value) == value && !strings.ContainsAny(value, "\r\n\x00")
+}
+
+func (c *control) accessCredentials(ctx context.Context, p profile) (string, string, error) {
+	if p.CredentialRef != "" {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		id, secret, err := c.cfg.providers.AccessToken(ctx, p.CredentialRef, p.Hostname)
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		if err != nil || !validSecret(id) || !validSecret(secret) {
+			return "", "", errors.New("invalid-credentials")
+		}
+		return id, secret, nil
+	}
 	id, err := readSecret(p.ClientIDFile)
 	if err != nil {
 		return "", "", err
@@ -203,9 +220,19 @@ func (c *control) forward(ctx context.Context, listener net.Listener, binary str
 	}
 }
 
-func (c *control) stream(ctx context.Context, conn net.Conn, binary string, p profile) error {
+func (c *control) stream(ctx context.Context, conn net.Conn, binary string, p profile) (result error) {
 	defer conn.Close()
-	id, secret, err := p.readCredentials()
+	grant := p.CredentialRef
+	if grant == "" {
+		grant = p.Hostname
+	}
+	a, err := lifecycle.Start(ctx, c.life, grant)
+	if err != nil {
+		return err
+	}
+	ctx = a
+	defer func() { a.Complete(result) }()
+	id, secret, err := c.accessCredentials(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -223,9 +250,13 @@ func (c *control) stream(ctx context.Context, conn net.Conn, binary string, p pr
 		return errors.New("pipe-failed")
 	}
 	defer output.Close()
+	if err := a.Check(); err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
 		return errors.New("child-start-failed")
 	}
+	a.Forwarding()
 	c.update(func(s *snapshot) { s.Process = "running" })
 	// The first EOF closes the whole link, including the other copy operation.
 	finish := sync.OnceFunc(func() {
@@ -335,19 +366,44 @@ func (c *control) monitorConnector(ctx context.Context, logs io.Reader, port int
 func connectorCommand(ctx context.Context, binary, tokenFile string, metricsPort int) *exec.Cmd {
 	// An explicit empty config disables cloudflared's default YAML lookup. A
 	// token in that YAML would otherwise take precedence over --token-file.
-	return command(ctx, binary, "tunnel", "--config=", "--no-autoupdate", "--metrics", loopback(metricsPort),
-		"run", "--token-file", tokenFile)
+	args := []string{"tunnel", "--config=", "--no-autoupdate", "--metrics", loopback(metricsPort), "run"}
+	if tokenFile != "" {
+		args = append(args, "--token-file", tokenFile)
+	}
+	return command(ctx, binary, args...)
 }
 
-func (c *control) runConnector(ctx context.Context, binary string) error {
-	if _, err := readSecret(c.cfg.TunnelTokenFile); err != nil {
+func (c *control) runConnector(ctx context.Context, binary string) (resultErr error) {
+	grant := c.cfg.CredentialRef
+	if grant == "" {
+		grant = "connector"
+	}
+	a, err := lifecycle.Start(ctx, c.life, grant)
+	if err != nil {
 		return err
 	}
+	ctx = a
+	defer func() { a.Complete(resultErr) }()
 	metricsPort := 0
 	if c.cfg.MetricsPort != nil {
 		metricsPort = *c.cfg.MetricsPort
 	}
 	cmd := connectorCommand(ctx, binary, c.cfg.TunnelTokenFile, metricsPort)
+	if c.cfg.CredentialRef != "" {
+		acquire, cancel := context.WithTimeout(ctx, 10*time.Second)
+		token, err := c.cfg.providers.TunnelToken(acquire, c.cfg.CredentialRef)
+		acquireErr := acquire.Err()
+		cancel()
+		if acquireErr != nil {
+			return acquireErr
+		}
+		if err != nil || !validSecret(token) {
+			return errors.New("invalid-credentials")
+		}
+		cmd.Env = append(cmd.Env, "TUNNEL_TOKEN="+token)
+	} else if _, err := readSecret(c.cfg.TunnelTokenFile); err != nil {
+		return err
+	}
 	var logs io.ReadCloser
 	if c.cfg.MetricsPort != nil {
 		var err error
@@ -355,9 +411,13 @@ func (c *control) runConnector(ctx context.Context, binary string) error {
 			return errors.New("pipe-failed")
 		}
 	}
+	if err := a.Check(); err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
 		return errors.New("child-start-failed")
 	}
+	a.Forwarding()
 	c.update(func(s *snapshot) { s.Phase, s.Process, s.RetryAt, s.LastError = "running", "running", "", "" })
 	result := errors.New("connector-exited")
 	if logs != nil {
@@ -372,6 +432,13 @@ func (c *control) runConnector(ctx context.Context, binary string) error {
 func (c *control) connector(ctx context.Context, binary string) error {
 	backoff := 500 * time.Millisecond
 	for ctx.Err() == nil {
+		grant := c.cfg.CredentialRef
+		if grant == "" {
+			grant = "connector"
+		}
+		if err := c.life.WaitAllowed(ctx, grant); err != nil {
+			return err
+		}
 		started := time.Now()
 		err := c.runConnector(ctx, binary)
 		if ctx.Err() != nil {

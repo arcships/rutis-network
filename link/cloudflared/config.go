@@ -4,13 +4,26 @@ package cloudflared
 import (
 	"context"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"regexp"
 	"strings"
 
 	"github.com/arcships/rutis/go/rutis"
 )
 
+// CredentialProviders are local to an embedding host. Each callback receives
+// the reference assigned to the deployment row or Access profile.
+type CredentialProviders struct {
+	TunnelToken func(context.Context, string) (string, error)
+	AccessToken func(context.Context, string, string) (id, secret string, err error)
+}
+
+type accessToken struct {
+	ID     string `json:"id"`
+	Secret string `json:"secret"`
+}
 type profile struct {
+	CredentialRef    string `json:"credentialRef,omitempty"`
 	Hostname         string `json:"hostname"`
 	ServerName       string `json:"servername"`
 	ClientIDFile     string `json:"clientIdFile"`
@@ -18,17 +31,21 @@ type profile struct {
 }
 
 type config struct {
-	Role            string             `json:"role"`
-	Binary          string             `json:"binary"`
-	ControlService  string             `json:"controlService"`
-	TCPService      string             `json:"tcpService"`
-	AutoStart       *bool              `json:"autoStart"`
-	ForwardPort     *int               `json:"forwardPort"`
-	OriginPort      *int               `json:"originPort"`
-	MetricsPort     *int               `json:"metricsPort"`
-	TunnelTokenFile string             `json:"tunnelTokenFile"`
-	Profile         string             `json:"profile"`
-	Profiles        map[string]profile `json:"profiles"`
+	LifecycleService  string `json:"lifecycleService,omitempty"`
+	CredentialService string `json:"credentialService,omitempty"`
+	providers         CredentialProviders
+	CredentialRef     string             `json:"credentialRef,omitempty"`
+	Role              string             `json:"role"`
+	Binary            string             `json:"binary"`
+	ControlService    string             `json:"controlService"`
+	TCPService        string             `json:"tcpService"`
+	AutoStart         *bool              `json:"autoStart"`
+	ForwardPort       *int               `json:"forwardPort"`
+	OriginPort        *int               `json:"originPort"`
+	MetricsPort       *int               `json:"metricsPort"`
+	TunnelTokenFile   string             `json:"tunnelTokenFile"`
+	Profile           string             `json:"profile"`
+	Profiles          map[string]profile `json:"profiles"`
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
@@ -60,23 +77,30 @@ func (cfg config) validate() error {
 	}
 	switch cfg.Role {
 	case "dial":
-		if !validPort(cfg.ForwardPort, 0) || cfg.MetricsPort != nil || cfg.OriginPort != nil || cfg.TunnelTokenFile != "" {
+		if !validPort(cfg.ForwardPort, 0) || cfg.MetricsPort != nil || cfg.OriginPort != nil || cfg.TunnelTokenFile != "" || cfg.CredentialRef != "" {
 			return errors.New("dial requires forwardPort (0..65535) and dial settings only")
 		}
 		if _, ok := cfg.Profiles[cfg.Profile]; !ok || cfg.Profile == "" {
 			return errors.New("profile must select a declared target")
 		}
 		for name, p := range cfg.Profiles {
-			if name == "" || !validDNS(p.Hostname) || p.ClientIDFile == "" || p.ClientSecretFile == "" {
-				return errors.New("each profile requires hostname, clientIdFile and clientSecretFile")
+			if name == "" || !validDNS(p.Hostname) {
+				return errors.New("each profile requires a hostname")
+			}
+			if p.CredentialRef != "" {
+				if cfg.providers.AccessToken == nil || p.ClientIDFile != "" || p.ClientSecretFile != "" {
+					return errors.New("Access credentialRef requires a provider and excludes credential files")
+				}
+			} else if p.ClientIDFile == "" || p.ClientSecretFile == "" {
+				return errors.New("incomplete Access credential files")
 			}
 			if (cfg.TCPService != "" || p.ServerName != "") && !validDNS(p.ServerName) {
 				return errors.New("invalid origin certificate servername")
 			}
 		}
 	case "connector":
-		if cfg.TunnelTokenFile == "" || cfg.ForwardPort != nil || cfg.Profile != "" || cfg.Profiles != nil {
-			return errors.New("connector requires tunnelTokenFile and connector settings only")
+		if (cfg.TunnelTokenFile == "") == (cfg.CredentialRef == "") || cfg.CredentialRef != "" && cfg.providers.TunnelToken == nil || cfg.ForwardPort != nil || cfg.Profile != "" || cfg.Profiles != nil {
+			return errors.New("connector requires one tunnel credential source and connector settings only")
 		}
 		if (cfg.TCPService != "" || cfg.OriginPort != nil) && !validPort(cfg.OriginPort, 1) {
 			return errors.New("invalid originPort")
@@ -101,43 +125,81 @@ func configSchema() map[string]any {
 	port := map[string]any{"type": "integer", "minimum": 1, "maximum": 65535}
 	profile := map[string]any{
 		"type": "object", "additionalProperties": false,
-		"required":   []string{"hostname", "clientIdFile", "clientSecretFile"},
-		"properties": map[string]any{"hostname": text, "servername": text, "clientIdFile": text, "clientSecretFile": text},
+		"required":   []string{"hostname"},
+		"oneOf":      []map[string]any{{"required": []string{"credentialRef"}}, {"required": []string{"clientIdFile", "clientSecretFile"}}},
+		"properties": map[string]any{"hostname": text, "servername": text, "credentialRef": text, "clientIdFile": text, "clientSecretFile": text},
 	}
 	return map[string]any{
 		"type": "object", "required": []string{"role"}, "additionalProperties": false,
 		"properties": map[string]any{
-			"role":   map[string]any{"enum": []string{"dial", "connector"}},
-			"binary": text, "controlService": text, "tcpService": text, "autoStart": map[string]any{"type": "boolean"},
+			"role":              map[string]any{"enum": []string{"dial", "connector"}},
+			"credentialService": text, "lifecycleService": text, "binary": text, "controlService": text, "tcpService": text, "autoStart": map[string]any{"type": "boolean"},
 			"forwardPort": map[string]any{"type": "integer", "minimum": 0, "maximum": 65535},
-			"originPort":  port, "metricsPort": port, "tunnelTokenFile": text, "profile": text,
+			"originPort":  port, "metricsPort": port, "tunnelTokenFile": text, "credentialRef": text, "profile": text,
 			"profiles": map[string]any{"type": "object", "additionalProperties": profile},
 		},
 	}
 }
 
 // The deployment row declares its instance-specific tcpService in inject.
-var Plugin = rutis.Define(rutis.Plugin[config]{
-	Name: "link-cloudflared", Schema: configSchema(),
-	Apply: func(row *rutis.Ctx, cfg config) error {
-		if err := cfg.validate(); err != nil {
-			return err
-		}
-		var tcp *tcpControl
-		if cfg.TCPService != "" {
-			tcp = new(tcpControl)
-			if err := row.Use(cfg.TCPService, tcp); err != nil {
+var Plugin = NewPlugin(CredentialProviders{})
+
+// NewPlugin registers host-provided sources for the corresponding child roles.
+func NewPlugin(providers CredentialProviders) *rutis.Definition {
+	return rutis.Define(rutis.Plugin[config]{
+		Name: "link-cloudflared", Schema: configSchema(),
+		Apply: func(row *rutis.Ctx, cfg config) error {
+			cfg.providers = providers
+			if cfg.CredentialService != "" {
+				if !lifecycle.Isolated(row, cfg.CredentialService) {
+					return errors.New("credentialService requires isolate")
+				}
+				if cfg.Role == "connector" {
+					var s struct {
+						TunnelToken func(context.Context, string) (string, error)
+					}
+					if err := row.Use(cfg.CredentialService, &s); err != nil {
+						return err
+					}
+					cfg.providers.TunnelToken = s.TunnelToken
+				} else {
+					var s struct {
+						AccessToken func(context.Context, string, string) (accessToken, error)
+					}
+					if err := row.Use(cfg.CredentialService, &s); err != nil {
+						return err
+					}
+					cfg.providers.AccessToken = func(ctx context.Context, ref, host string) (string, string, error) {
+						v, e := s.AccessToken(ctx, ref, host)
+						return v.ID, v.Secret, e
+					}
+				}
+			}
+
+			if err := cfg.validate(); err != nil {
 				return err
 			}
-		}
-		c := newControl(row, cfg, tcp)
-		row.Effect(func(ctx context.Context) error { return c.stop(ctx) })
-		if cfg.ControlService != "" {
-			row.Provide(cfg.ControlService, c)
-		}
-		if cfg.AutoStart == nil || *cfg.AutoStart {
-			return c.Start()
-		}
-		return nil
-	},
-})
+			var tcp *tcpControl
+			if cfg.TCPService != "" {
+				tcp = new(tcpControl)
+				if err := row.Use(cfg.TCPService, tcp); err != nil {
+					return err
+				}
+			}
+			life, err := lifecycle.Bind(row, cfg.LifecycleService)
+			if err != nil {
+				return err
+			}
+			c := newControl(row, cfg, tcp)
+			c.life = life
+			row.Effect(func(ctx context.Context) error { return c.stop(ctx) })
+			if cfg.ControlService != "" {
+				row.Provide(cfg.ControlService, c)
+			}
+			if cfg.AutoStart == nil || *cfg.AutoStart {
+				return c.Start()
+			}
+			return nil
+		},
+	})
+}
