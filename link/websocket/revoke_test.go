@@ -8,6 +8,7 @@ import (
 	"github.com/gorilla/websocket"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -62,4 +63,71 @@ func TestScopedBearerRevokeAndLostUpgrade(t *testing.T) {
 		t.Fatal("replay", err)
 	}
 	resp.Body.Close()
+}
+
+func TestDialResumesAfterReauthorizationAndTemporaryProviderFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	life := lifecycle.New()
+	before, err := life.Control().WaitEvents(ctx, lifecycle.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := life.Control().Revoke(ctx, before.Cursor.Instance, "bearer", before.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	provider := &bearerService{Acquire: func(context.Context, string) (string, error) {
+		if calls.Add(1) == 1 {
+			return "", errors.New("temporarily offline")
+		}
+		return "invite", nil
+	}}
+	up := websocket.Upgrader{Subprotocols: []string{protocol}}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer invite" {
+			http.Error(w, "denied", 403)
+			return
+		}
+		conn, e := up.Upgrade(w, r, nil)
+		if e == nil {
+			defer conn.Close()
+			conn.ReadMessage()
+		}
+	}))
+	defer srv.Close()
+	address, _ := url.Parse("wss" + strings.TrimPrefix(srv.URL, "https"))
+	opened := make(chan struct{}, 1)
+	sessions := tcp.Sessions{Open: func(context.Context, tcp.Far) (tcp.Near, error) {
+		opened <- struct{}{}
+		return tcp.Near{End: func(context.Context, tcp.CloseReason) error { return nil }}, nil
+	}}
+	done := make(chan error, 1)
+	go func() {
+		done <- runDial(ctx, ctx, life, address, "", provider, srv.Client().Transport.(*http.Transport).TLSClientConfig, sessions)
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("dialer exited while revoked: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if calls.Load() != 0 {
+		t.Fatal("provider called while revoked")
+	}
+	if _, err := life.Control().SetGrant(ctx, before.Cursor.Instance, "bearer", revision, true); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-opened:
+	case err := <-done:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if calls.Load() != 2 {
+		t.Fatal(calls.Load())
+	}
+	cancel()
+	<-done
 }

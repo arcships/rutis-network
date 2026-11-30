@@ -378,58 +378,75 @@ var Dial = rutis.Define(rutis.Plugin[config]{
 			return err
 		}
 		row.Go(func(ctx context.Context) error {
-			const initial = 500 * time.Millisecond
-			backoff := initial
-			for ctx.Err() == nil {
-				grant := "bearer"
-				if cfg.Anonymous {
-					grant = ""
-				}
-				a, err := lifecycle.Start(ctx, life, grant)
-				if err != nil {
-					return err
-				}
-				current := token
-				if provider != nil {
-					check, cancel := context.WithTimeout(a, 5*time.Second)
-					current, err = provider.Acquire(check, u.String())
-					cancel()
-					if err != nil || !bearer.MatchString(current) {
-						a.Finish("provider-unavailable")
-						return errors.New("bearer unavailable")
-					}
-				}
-				conn, minimum, err := dial(a, u.String(), current, identity)
-				if err == nil {
-					opened := time.Now()
-					err = serveSession(a, row, conn, sessions, pingInterval)
-					if time.Since(opened) >= time.Minute {
-						backoff = initial
-					}
-				}
-				a.Complete(err)
-				if errors.Is(err, errIncompatible) {
-					return err
-				}
-				var closed *websocket.CloseError
-				if errors.As(err, &closed) {
-					if closed.Code == 4003 {
-						minimum = maxDelay
-					}
-					// The peer controls the close reason. Log only the wire code.
-					err = fmt.Errorf("websocket closed with code %d", closed.Code)
-				}
-				if err != nil && ctx.Err() == nil {
-					fmt.Fprintf(os.Stderr, "link-websocket-dial %s: %v\n", u.Host, err)
-				}
-				select {
-				case <-ctx.Done():
-				case <-time.After(max(backoff, minimum)):
-				}
-				backoff = min(backoff*2, maxDelay)
-			}
-			return ctx.Err()
+			return runDial(ctx, row, life, u, token, provider, identity, sessions)
 		})
 		return nil
 	},
 })
+
+func runDial(ctx, row context.Context, life *lifecycle.Row, u *url.URL, token string, provider *bearerService, identity *tls.Config, sessions tcp.Sessions) error {
+	const initial = 500 * time.Millisecond
+	backoff := initial
+	for ctx.Err() == nil {
+		grant := "bearer"
+		if u.Scheme == "ws" {
+			grant = ""
+		}
+		if err := life.WaitAllowed(ctx, grant); err != nil {
+			return err
+		}
+		a, err := lifecycle.Start(ctx, life, grant)
+		if errors.Is(err, lifecycle.ErrRevoked) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		current := token
+		if provider != nil {
+			check, cancel := context.WithTimeout(a, 5*time.Second)
+			current, err = provider.Acquire(check, u.String())
+			if check.Err() != nil {
+				err = check.Err()
+			}
+			cancel()
+			if err != nil || !bearer.MatchString(current) {
+				a.Finish("provider-unavailable")
+				err = errors.New("bearer unavailable")
+			}
+		}
+		var minimum time.Duration
+		var conn *websocket.Conn
+		if err == nil {
+			conn, minimum, err = dial(a, u.String(), current, identity)
+		}
+		if err == nil {
+			opened := time.Now()
+			err = serveSession(a, row, conn, sessions, pingInterval)
+			if time.Since(opened) >= time.Minute {
+				backoff = initial
+			}
+		}
+		a.Complete(err)
+		if errors.Is(err, errIncompatible) {
+			return err
+		}
+		var closed *websocket.CloseError
+		if errors.As(err, &closed) {
+			if closed.Code == 4003 {
+				minimum = maxDelay
+			}
+			// The peer controls the close reason. Log only the wire code.
+			err = fmt.Errorf("websocket closed with code %d", closed.Code)
+		}
+		if err != nil && ctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "link-websocket-dial %s: %v\n", u.Host, err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(max(backoff, minimum)):
+		}
+		backoff = min(backoff*2, maxDelay)
+	}
+	return ctx.Err()
+}
