@@ -98,6 +98,7 @@ async function connect(
   grant: Grant,
   parent: AbortSignal,
   update: (patch: Partial<LinkStatus>) => void,
+  onAttached: () => void,
 ) {
   const expiry = Date.parse(grant.expiresAt)
   const remaining = expiry - Date.now()
@@ -296,6 +297,7 @@ async function connect(
       if (!signal.aborted) update({ phase: 'connected', route, lastError: undefined })
     }
     await channel.serve(sessions, pc.sctp?.maxMessageSize ?? 0, () => {
+      onAttached()
       update({ phase: 'connected', lastError: undefined })
       void renew().catch((error) => life.abort(error))
       void refresh()
@@ -395,10 +397,7 @@ export function createWebRtcLink({ sessions, signaling, config: initial }: LinkO
           throw Error('invalid-grant')
         after = grant.attemptId
         update({ phase: 'negotiating' })
-        await connect({ signaling, sessions }, config, grant, signal, (patch) => {
-          if (patch.phase === 'connected') attempt.attached()
-          update(patch)
-        })
+        await connect({ signaling, sessions }, config, grant, signal, update, attempt.attached)
         attempt.finish()
       } catch (error) {
         attempt.finish(

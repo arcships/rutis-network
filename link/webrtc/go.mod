@@ -10,7 +10,7 @@ require (
 )
 
 require (
-	github.com/arcships/rutis-network/link/lifecycle v0.0.0-20261129233922-36646f5950ea
+	github.com/arcships/rutis-network/link/lifecycle v0.0.0-20261130001334-9cf417d2e4d2
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/pion/datachannel v1.6.4 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
