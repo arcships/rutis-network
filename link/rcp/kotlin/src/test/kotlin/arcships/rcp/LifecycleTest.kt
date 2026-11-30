@@ -9,6 +9,22 @@ import kotlinx.coroutines.*
 import kotlin.test.*
 
 class LifecycleTest {
+    @Test fun revokeFencesPendingNativeProvider() = runBlocking {
+        val row = RcpRow("device")
+        val called = CompletableDeferred<Unit>()
+        val task = async {runCatching { row.run(provider = { called.complete(Unit); awaitCancellation() }) { error("opened") } }}
+        called.await()
+        val first = row.events()
+        row.setGrant(first.cursor.instance, first.revision, false)
+        task.join()
+        val next = row.waitEvents(first.cursor)
+        assertEquals(1, next.events.count { it.stage == "ended" && it.reason == "revoked" })
+        assertNull(next.active)
+        val denied = assertFailsWith<RcpException>{ row.run(provider={error("stale provider")}) { error("opened") } }
+        assertEquals(Reason.REVOKED,denied.reason)
+        row.unload(); assertTrue(row.events().ended)
+    }
+
     @Test fun peerClosingDuringRejectionPreservesVersionError() = runBlocking {
         val socket = object : BinarySocket {
             override fun setReadLimit(bytes: Int) {}

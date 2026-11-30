@@ -3,6 +3,25 @@ import XCTest
 @testable import RutisRCP
 
 final class LifecycleTests: XCTestCase {
+    func testRevokePendingNativeProvider() async throws {
+        let row = RCPRow(grantID: "device")
+        let called = expectation(description: "provider started")
+        let task = Task {
+            try await RCPLink.run(provider: {
+                called.fulfill(); try await Task.sleep(nanoseconds: 30_000_000_000); throw RCPError.provider
+            }, row: row) { _ in XCTFail("opened"); throw RCPError.refused }
+        }
+        await fulfillment(of: [called], timeout: 2)
+        let before = await row.events()
+        try await row.setGrant(instance: before.cursor.instance, revision: before.revision, allow: false)
+        _ = await task.result
+        let after = try await row.waitEvents(after: before.cursor)
+        XCTAssertNil(after.active)
+        XCTAssertEqual(after.events.filter { $0.stage == "ended" && $0.reason == "revoked" }.count, 1)
+        await row.unload()
+        let last = await row.events()
+        XCTAssertTrue(last.ended)
+    }
     func testCloseDuringWriteSendsReasonAfterData() async throws {
         actor Socket: RCPBinarySocket {
             let firstWrite: XCTestExpectation

@@ -132,7 +132,16 @@ func TestHosts(t *testing.T) {
 	}
 	desktop := manifest("desk", directRow, relayRow)
 	stopDesktop := start(desktop)
-	a := manifest("alpha", row("to-desk-a", client, ""))
+	aRow := row("to-desk-a", client, "")
+	aCfg := aRow["config"].(obj)
+	path := aCfg["credentialFile"]
+	delete(aCfg, "credentialFile")
+	aCfg["credentialService"] = "device-issuer"
+	isolate := obj{"device-issuer": "private"}
+	aRow["inject"] = []string{"device-issuer"}
+	aRow["isolate"] = isolate
+	issuerRow := obj{"name": "go:rcp-test-issuer", "id": "issuer", "isolate": isolate, "config": obj{"path": path, "linkId": "to-desk-a"}}
+	a := manifest("alpha", issuerRow, aRow)
 	stopA := start(a)
 	call := func(path, method, arg string, timeout time.Duration) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), timeout)

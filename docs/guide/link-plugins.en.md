@@ -17,6 +17,10 @@ Admitting a peer grants trust in the identity it registers. Complete admission b
 
 ## Go RCP
 
+Standalone Go rows call `credentialService.acquire(linkId)` for Noise material and optional `wssRootsPEM`, `grantId` and `onlineUntil`. The default grant is the row's `linkId`. A WSS listener can call `tlsService.certificate(linkId)` for `{cert, key}` PEM bytes. Use Kotlin `RcpRow.run` / `serve`, or pass an `RCPRow` to Swift `RCPLink.run` / `serve`, to manage one device with revision-checked withdrawal, close, cursor history and unload. Kotlin `Grant` accepts `wssSocketFactory` and `onlineUntilMillis`. Swift `RCPGrant` accepts DER `wssRoots` and `onlineUntil`. [Local controls and cursors](../../link/lifecycle/README.md)
+
+An embedded Go `Provider` can supply `Credentials.WSSRoots` for the carrier on each outgoing attempt. Register `rcp.PluginWithTLS(provider, serverCertificate)` to select a listener key pair from memory, by local link ID, on each full WSS handshake. The existing file-backed plugin remains available. Noise KK still authenticates the end devices on direct and relayed paths.
+
 Use RCP when both devices pin each other’s public keys and session traffic must stay encrypted across a forwarding relay. One row owns one device session. A WebSocket link handles ordinary WSS endpoints, and the gRPC link supports cloud registration and routing. Android apps can own a link in a Kotlin coroutine and iOS apps in a Swift task. Both expose the admitted message channel. [RCP configuration, credential refresh and failure behavior](../../link/rcp/README.md)
 
 ## Go WebSocket

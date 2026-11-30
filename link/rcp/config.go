@@ -2,6 +2,7 @@ package rcp
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,12 +21,17 @@ const (
 )
 
 type Credentials struct {
-	Address    string    `json:"address"`
-	Role       string    `json:"role"`
-	Binding    []byte    `json:"binding"`
-	PrivateKey []byte    `json:"privateKey"`
-	PeerKey    []byte    `json:"peerKey"`
-	ExpiresAt  time.Time `json:"expiresAt"`
+	// WSSRoots authenticates this attempt's WebSocket carrier. Nil uses system roots.
+	WSSRoots    *x509.CertPool `json:"-"`
+	WSSRootsPEM []byte         `json:"wssRootsPEM,omitempty"`
+	GrantID     string         `json:"grantId,omitempty"`
+	OnlineUntil time.Time      `json:"onlineUntil,omitempty"`
+	Address     string         `json:"address"`
+	Role        string         `json:"role"`
+	Binding     []byte         `json:"binding"`
+	PrivateKey  []byte         `json:"privateKey"`
+	PeerKey     []byte         `json:"peerKey"`
+	ExpiresAt   time.Time      `json:"expiresAt"`
 }
 
 // ErrProviderUnavailable marks a temporary credential service failure. Providers
@@ -37,13 +43,16 @@ const ErrProviderUnavailable failure = "credential-provider-unavailable"
 type Provider func(ctx context.Context, linkID string) (Credentials, error)
 
 type config struct {
-	LinkID         string `json:"linkId"`
-	CredentialFile string `json:"credentialFile"`
-	Listen         string `json:"listen"`
-	Cert           string `json:"cert"`
-	Key            string `json:"key"`
-	MaxMessage     int    `json:"maxMessage"`
-	HeartbeatMs    int    `json:"heartbeatMs"`
+	LifecycleService  string `json:"lifecycleService,omitempty"`
+	TLSService        string `json:"tlsService,omitempty"`
+	CredentialService string `json:"credentialService,omitempty"`
+	LinkID            string `json:"linkId"`
+	CredentialFile    string `json:"credentialFile"`
+	Listen            string `json:"listen"`
+	Cert              string `json:"cert"`
+	Key               string `json:"key"`
+	MaxMessage        int    `json:"maxMessage"`
+	HeartbeatMs       int    `json:"heartbeatMs"`
 }
 
 var validID = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,80}$`)
@@ -96,7 +105,12 @@ func (c config) normalized() (config, error) {
 }
 
 func (d *device) creds(ctx context.Context) (Credentials, error) {
-	c, err := d.provide(ctx, d.cfg.LinkID)
+	acquire, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	c, err := d.provide(acquire, d.cfg.LinkID)
+	if acquire.Err() != nil {
+		return Credentials{}, acquire.Err()
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return Credentials{}, ctx.Err()
@@ -106,6 +120,13 @@ func (d *device) creds(ctx context.Context) (Credentials, error) {
 			return Credentials{}, ErrProviderUnavailable
 		}
 		return Credentials{}, credential
+	}
+	if len(c.WSSRootsPEM) != 0 {
+		pool := x509.NewCertPool()
+		if c.WSSRoots != nil || !pool.AppendCertsFromPEM(c.WSSRootsPEM) {
+			return Credentials{}, credential
+		}
+		c.WSSRoots = pool
 	}
 	if c.ExpiresAt.IsZero() || !time.Now().Before(c.ExpiresAt) {
 		return Credentials{}, expired

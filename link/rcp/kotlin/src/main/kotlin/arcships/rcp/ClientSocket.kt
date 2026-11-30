@@ -129,6 +129,7 @@ internal suspend fun dial(grant: Grant, limits: Limits, open: suspend (Sender) -
     val uri = URI(endpoint(grant.address).toASCIIString())
     val host = uri.host.removeSurrounding("[", "]")
     val secure = uri.scheme == "wss"
+    if (!secure && grant.wssSocketFactory != null) fail(Reason.CREDENTIAL)
     val port = if (uri.port >= 0) uri.port else if (secure) 443 else 80
     if (port !in 1..65535) fail(Reason.CREDENTIAL)
     Socket().use { tcp ->
@@ -140,7 +141,7 @@ internal suspend fun dial(grant: Grant, limits: Limits, open: suspend (Sender) -
                         tcp.tcpNoDelay = true
                         tcp.connect(InetSocketAddress(host, port), 10_000)
                         val stream = if (secure) {
-                            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                            val factory = grant.wssSocketFactory ?: SSLSocketFactory.getDefault() as SSLSocketFactory
                             (factory.createSocket(tcp, host, port, true) as SSLSocket).apply {
                                 tls = this
                                 sslParameters = sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }

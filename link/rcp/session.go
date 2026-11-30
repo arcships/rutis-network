@@ -2,6 +2,7 @@ package rcp
 
 import (
 	"context"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,8 +25,8 @@ func serveSession(parent, row context.Context, ch *channel, sessions tcp.Session
 		if localClose.Load() {
 			return done
 		}
-		if ctx.Err() != nil {
-			return context.Cause(ctx)
+		if err := lifecycle.Check(ctx); err != nil {
+			return err
 		}
 		ch.conn.SetWriteDeadline(time.Now().Add(3 * ch.beat))
 		if err := ch.write(kind, b); err != nil {
@@ -54,10 +55,14 @@ func serveSession(parent, row context.Context, ch *channel, sessions tcp.Session
 		}
 		cancel(done)
 	}}
+	if err := lifecycle.Check(ctx); err != nil {
+		return err
+	}
 	near, err := sessions.Open(row, far)
 	if err != nil {
 		return refused
 	}
+	lifecycle.Attached(ctx)
 	heartDone := make(chan struct{})
 	go func() {
 		defer close(heartDone)
@@ -84,6 +89,9 @@ func serveSession(parent, row context.Context, ch *channel, sessions tcp.Session
 		}
 		switch kind {
 		case dataMessage:
+			if err = lifecycle.Check(ctx); err != nil {
+				break
+			}
 			if near.Receive(ctx, b) != nil {
 				err = refused
 			}
