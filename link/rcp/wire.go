@@ -39,6 +39,9 @@ type failure string
 
 func (f failure) Error() string { return string(f) }
 
+// Code preserves the machine-readable reason across a rutis service boundary.
+func (f failure) Code() string { return string(f) }
+
 const (
 	credential    failure = "credential-rejected"
 	expired       failure = "credential-expired"

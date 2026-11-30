@@ -21,10 +21,11 @@ type parameters struct {
 }
 
 type sourceConfig struct {
-	Listener   string `json:"listener"`
-	Service    string `json:"service"`
-	ID         string `json:"id"`
-	ServerName string `json:"serverName,omitempty"`
+	AdvertiseHost string `json:"advertiseHost,omitempty"`
+	Listener      string `json:"listener"`
+	Service       string `json:"service"`
+	ID            string `json:"id"`
+	ServerName    string `json:"serverName,omitempty"`
 }
 
 type tcpStatus struct {
@@ -59,7 +60,25 @@ func (s *source) describe(status tcpStatus, err error) (mdns.SourceSnapshot, err
 		}
 		// Copy only peer-facing fields. A forwarder supplies its own readiness and endpoint.
 		version := 1
-		offer := parameters{Host: ep.Addr().String(), Port: ep.Port(), ServerName: s.cfg.ServerName}
+		host := ep.Addr().Unmap()
+		if s.cfg.AdvertiseHost != "" {
+			explicit, err := netip.ParseAddr(s.cfg.AdvertiseHost)
+			explicit = explicit.Unmap()
+			if err != nil || (!explicit.IsGlobalUnicast() && !explicit.IsLoopback() && !explicit.IsLinkLocalUnicast()) || explicit.Zone() != "" {
+				return state, errors.New("advertiseHost must be a concrete unicast IP address")
+			}
+			if host.Is4() && explicit.Is6() {
+				return state, errors.New("advertiseHost must be IPv4 for an IPv4 listener")
+			}
+			if !host.IsUnspecified() && host != explicit {
+				return state, errors.New("advertiseHost must match the bound address of a non-wildcard listener")
+			}
+			host = explicit
+		}
+		if host.IsUnspecified() {
+			return state, errors.New("set advertiseHost to a reachable interface IP for a wildcard TCP listener")
+		}
+		offer := parameters{Host: host.String(), Port: ep.Port(), ServerName: s.cfg.ServerName}
 		switch {
 		case status.AdmissionMode != "":
 			return state, nil
@@ -96,7 +115,7 @@ func schema(required []string, optional ...string) map[string]any {
 }
 
 var Source = rutis.Define(rutis.Plugin[sourceConfig]{
-	Name: "tcp-offer-source", Schema: schema([]string{"id", "listener", "service"}, "serverName"),
+	Name: "tcp-offer-source", Schema: schema([]string{"id", "listener", "service"}, "serverName", "advertiseHost"),
 	Apply: func(row *rutis.Ctx, cfg sourceConfig) error {
 		if cfg.Service == cfg.Listener {
 			return errors.New("listener and source must have different names")

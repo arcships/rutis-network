@@ -37,6 +37,7 @@ type control struct {
 	role     role
 	row      context.Context
 	profiles map[string]profile
+	signers  map[string]*signerService // guarded by mu; supplied by isolated attachment rows
 	sessions tcp.Sessions
 
 	commands sync.Mutex // serialize commands until the previous worker releases its session
@@ -248,21 +249,31 @@ func apply(row *rutis.Ctx, cfg config, r role) error {
 	if err != nil {
 		return err
 	}
+	c := &control{life: life, role: r, row: row, profiles: cfg.Profiles, signers: make(map[string]*signerService), instance: rand.Text(), changed: make(chan struct{})}
 	for name, p := range cfg.Profiles {
 		if p.SignerService == "" {
 			continue
 		}
-		if !lifecycle.Isolated(row, p.SignerService) {
-			return errors.New("signerService requires isolate")
+		service := p.SignerService
+		p.signer = func(ctx context.Context) (ssh.Signer, error) {
+			c.mu.Lock()
+			attached := c.signers[service]
+			c.mu.Unlock()
+			if attached != nil {
+				return attached.acquire(ctx, name)
+			}
+			// Deployments can still explicitly inject an always-required signer.
+			if !lifecycle.Isolated(row, service) {
+				return nil, errCredentials
+			}
+			var local signerService
+			if err := row.Use(service, &local); err != nil {
+				return nil, err
+			}
+			return local.acquire(ctx, name)
 		}
-		var svc signerService
-		if err := row.Use(p.SignerService, &svc); err != nil {
-			return err
-		}
-		p.signer = func(ctx context.Context) (ssh.Signer, error) { return svc.acquire(ctx, name) }
 		cfg.Profiles[name] = p
 	}
-	c := &control{life: life, role: r, row: row, profiles: cfg.Profiles, instance: rand.Text(), changed: make(chan struct{})}
 	if r != tunnelRole {
 		if err := row.Use("rutis/sessions", &c.sessions); err != nil {
 			return err

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/libp2p/go-libp2p/core/crypto"
@@ -14,6 +15,7 @@ import (
 )
 
 type config struct {
+	Reconnect         bool   `json:"reconnect,omitempty"`
 	LifecycleService  string `json:"lifecycleService,omitempty"`
 	ConfirmAdmission  bool   `json:"confirmAdmission,omitempty"`
 	CredentialService string `json:"credentialService,omitempty"`
@@ -32,6 +34,9 @@ func rowSchema() map[string]any {
 		for _, name := range append(required, optional...) {
 			fields[name] = map[string]any{"type": "string"}
 		}
+		if slices.Contains(required, "dial") {
+			fields["reconnect"] = map[string]any{"type": "boolean"}
+		}
 		return map[string]any{"type": "object", "properties": fields, "required": required, "additionalProperties": false}
 	}
 	return map[string]any{"type": "object", "oneOf": []any{
@@ -41,6 +46,7 @@ func rowSchema() map[string]any {
 }
 
 type settings struct {
+	reconnect   bool
 	confirm     bool
 	key         crypto.PrivKey
 	dial        *peer.AddrInfo
@@ -60,7 +66,10 @@ func addressedPeer(value string) (*peer.AddrInfo, error) {
 }
 
 func (c config) parse() (settings, error) {
-	s := settings{confirm: c.ConfirmAdmission}
+	s := settings{confirm: c.ConfirmAdmission, reconnect: c.Reconnect}
+	if c.Reconnect && c.Listen != "" {
+		return s, errors.New("reconnect is a dial setting")
+	}
 	if (c.Dial == "") == (c.Listen == "") {
 		return s, errors.New("set exactly one of dial and listen")
 	}

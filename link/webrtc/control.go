@@ -251,6 +251,9 @@ func validService(s string) bool {
 	return s != "" && strings.TrimSpace(s) == s && !strings.HasPrefix(s, "rutis/") && !strings.ContainsAny(s, "#\x00\r\n")
 }
 func apply(row *rutis.Ctx, cfg config) error {
+	if cfg.AutoStart != nil && !*cfg.AutoStart && cfg.ControlService == "" {
+		return errors.New("manual start requires controlService")
+	}
 	opts := settings{
 		PairID: cfg.PairID, Policy: cfg.Policy,
 		Reconnect: cfg.Reconnect == nil || *cfg.Reconnect,
@@ -294,6 +297,8 @@ var Plugin = rutis.Define(rutis.Plugin[config]{
 		"type":                 "object",
 		"additionalProperties": false,
 		"required":             []string{"pairId", "signalingService"},
+		"if":                   map[string]any{"required": []string{"autoStart"}, "properties": map[string]any{"autoStart": map[string]any{"const": false}}},
+		"then":                 map[string]any{"required": []string{"controlService"}},
 		"properties": map[string]any{
 			"pairId":           map[string]any{"type": "string", "minLength": 1},
 			"lifecycleService": map[string]any{"type": "string", "minLength": 1}, "signalingService": map[string]any{"type": "string", "minLength": 1},

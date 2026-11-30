@@ -242,3 +242,26 @@ func TestClientSendEOFPreservesPermissionDenied(t *testing.T) {
 		t.Fatalf("lost terminal status or denial backoff: %+v", state)
 	}
 }
+
+func TestFirstDialWaitsForTLSFiles(t *testing.T) {
+	serverID, device, _ := testIdentities(t)
+	near := tcp.Near{End: func(context.Context, tcp.CloseReason) error { return nil }}
+	_, addr := startTestServer(t, serverID, func(server *grpc.Server) { bindTestEndpoint(t, server, near) })
+	original := device
+	device.CAFile += ".published"
+	device.CertFile += ".published"
+	device.KeyFile += ".published"
+	client := &Client{row: t.Context(), config: ClientConfig{Identity: device, Address: addr, ServerName: "cloud.test"},
+		sessions: tcp.Sessions{Open: func(context.Context, tcp.Far) (tcp.Near, error) { return near, nil }}}
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Stop()
+	waitClientStatus(t, client, func(s ClientStatus) bool { return s.Phase == "retrying" })
+	for _, file := range [][2]string{{original.CAFile, device.CAFile}, {original.CertFile, device.CertFile}, {original.KeyFile, device.KeyFile}} {
+		if err := os.Rename(file[0], file[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitClientStatus(t, client, func(s ClientStatus) bool { return s.Phase == "admitted" })
+}

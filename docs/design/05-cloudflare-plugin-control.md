@@ -74,6 +74,8 @@ go -C link/cloudflared build -o ../../plugins/go/business ./example/business
 
 ## 部署与配置
 
+使用当前 Go TCP 插件时，专用 TCP 行可以省略端口。Cloudflared 接管角色匹配且已停止或正在等配置的行，设置端口并启动。已有所有者、已有活动连接或角色不匹配时拒绝接管。使用 TLS 指纹校验时，在 TCP 行设置指纹，Cloudflared profile 省略源站证书名。旧版 TCP 插件仍需显式配置 `autoStart: false`。
+
 如需 mTLS，将 PR #16 的 Go TCP 插件二进制也安装到两端的 `plugins/go`。以下配置在两端分别为隧道分配专用 TCP 行。每个 profile 固定绑定公网主机名、源站证书名和凭据引用。运行时只能选择已声明的 profile，以免把现有令牌发给任意输入的域名。
 
 ```json
@@ -86,7 +88,7 @@ go -C link/cloudflared build -o ../../plugins/go/business ./example/business
       "name": "go:link-tcp-dial",
       "isolate": { "office-tcp": "office-internal" },
       "config": {
-        "controlService": "office-tcp", "autoStart": false, "reconnect": true,
+        "controlService": "office-tcp", "reconnect": true,
         "ca": "/etc/rutis/pki/ca.pem", "cert": "/etc/rutis/pki/client.pem", "key": "/etc/rutis/pki/client.key"
       }
     },
@@ -118,7 +120,7 @@ go -C link/cloudflared build -o ../../plugins/go/business ./example/business
     "id": "wire", "name": "go:link-tcp-listen",
     "isolate": { "origin-tcp": "origin-internal" },
     "config": {
-      "controlService": "origin-tcp", "autoStart": false,
+      "controlService": "origin-tcp",
       "ca": "/etc/rutis/pki/ca.pem", "cert": "/etc/rutis/pki/server.pem", "key": "/etc/rutis/pki/server.key"
     }
   },

@@ -249,6 +249,37 @@ func (c *control) run(ctx context.Context, h host.Host) error {
 	if c.opts.listen != nil {
 		return c.listen(ctx, h)
 	}
+	if !c.opts.reconnect {
+		return c.dialOnce(ctx, h)
+	}
+	delay := 500 * time.Millisecond
+	for {
+		if err := c.life.WaitAllowed(ctx, c.opts.dial.ID.String()); err != nil {
+			return err
+		}
+		err := c.dialOnce(ctx, h)
+		if ctx.Err() != nil {
+			return err
+		}
+		c.mu.Lock()
+		if c.state.Phase == "connected" {
+			delay = 500 * time.Millisecond
+		}
+		c.state.Phase, c.state.Path, c.state.Peer, c.state.LastError = "retrying", "", "", ""
+		if err != nil {
+			c.state.LastError = err.Error()
+		}
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		delay = min(2*delay, 30*time.Second)
+	}
+}
+
+func (c *control) dialOnce(ctx context.Context, h host.Host) error {
 	c.mu.Lock()
 	c.state.Phase = "dialing"
 	c.mu.Unlock()

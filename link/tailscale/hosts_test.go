@@ -216,7 +216,7 @@ func exerciseDiscovery(t *testing.T, host, bin string, control *testcontrol.Serv
 			// Enroll once to learn the IPv6 address assigned by test control.
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			n, err := openNetwork(ctx, opts)
+			n, err := openNetwork(ctx, opts, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -414,5 +414,84 @@ func TestDiscoveryWaitsForSystemDaemon(t *testing.T) {
 	case <-discovered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("discovery missed the daemon's transition to Running")
+	}
+}
+
+func TestFixedRowsWaitForSystemDaemon(t *testing.T) {
+	for _, mode := range []string{"dial", "allowPeer", "allowTag", "unload"} {
+		t.Run(mode, func(t *testing.T) {
+			starting, ready, verified := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			sawStarting := sync.OnceFunc(func() { close(starting) })
+			sawWhoIs := sync.OnceFunc(func() { close(verified) })
+			ip := netip.MustParseAddr("127.0.0.1")
+			client := testLocalAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/localapi/v0/status":
+					select {
+					case <-ready:
+						self := &ipnstate.PeerStatus{ID: "host", TailscaleIPs: []netip.Addr{ip}}
+						json.NewEncoder(w).Encode(ipnstate.Status{BackendState: "Running", Self: self, TailscaleIPs: self.TailscaleIPs})
+					default:
+						json.NewEncoder(w).Encode(ipnstate.Status{BackendState: "Starting"})
+						sawStarting()
+					}
+				case "/localapi/v0/whois":
+					sawWhoIs()
+					http.NotFound(w, r)
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			old := systemAPI
+			systemAPI = client
+			t.Cleanup(func() { systemAPI = old })
+			probe, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			addr := probe.Addr().String()
+			probe.Close()
+			cfg := config{Listen: addr, AllowPeer: "worker"}
+			switch mode {
+			case "allowTag":
+				cfg = config{Listen: addr, AllowTag: "tag:worker"}
+			case "dial":
+				cfg = config{Dial: addr}
+			}
+			loaded := rutistest.Load(t, Plugin, cfg, nil)
+			select {
+			case <-starting:
+			case <-time.After(5 * time.Second):
+				t.Fatal("no status request")
+			}
+			if mode == "unload" {
+				done := make(chan struct{})
+				go func() { loaded.Unload(); close(done) }()
+				select {
+				case <-done:
+				case <-time.After(2 * time.Second):
+					t.Fatal("unload blocked waiting for daemon")
+				}
+				return
+			}
+			close(ready)
+			if mode == "dial" {
+				select {
+				case <-verified:
+				case <-time.After(5 * time.Second):
+					t.Fatal("dial never reached peer verification")
+				}
+				return
+			}
+			for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+				conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+				if err == nil {
+					conn.Close()
+					return
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			t.Fatal("listener did not bind after the daemon became ready")
+		})
 	}
 }

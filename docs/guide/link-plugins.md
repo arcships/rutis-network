@@ -15,6 +15,12 @@ TCP 的默认策略为 mTLS。显式裸 TCP 的双端配置、外层隧道的信
 
 准入成功等于信任对端注册的身份。adapter 必须在交接前完成验证；失败即关闭连接。证书和 token 只在 adapter 内使用。随机端口只参与寻址。Rust 的 Channel 收发有边界的不透明字节，Greeted 在握手完成后提供身份。[Channel](https://github.com/arcships/rutis/blob/v0.23.0/crates/rutis-bridge/src/channel/mod.rs) · [Session 与 Greeted](https://github.com/arcships/rutis/blob/v0.23.0/crates/rutis-bridge/src/session/plugin/mod.rs)
 
+## 准备服务依赖
+
+在仓库根目录运行 `node scripts/prepare-link-config.mjs --check rutis.json`，可按行和配置字段查找 `inject` 中缺少的服务。也可以只写服务名，再运行 `node scripts/prepare-link-config.mjs --expand source.json > rutis.json`，用生成的清单启动或重载宿主。两个文件放在同一目录，以便相对路径保持有效。工具保留已有依赖与隔离标签，支持嵌套行组。提供方可以排在消费方之后。
+
+对受管 SSH，在 `isolate` 中为控制服务和每个签名服务指定与对应提供方一致的字符串标签。展开工具为每个签名服务生成独立的 `go:link-ssh-signer` 行，并移除传输行对它的依赖。备用签名服务离线时，主 profile 和控制入口仍可启动。切换到备用 profile 后使用对应的隔离签名服务，服务晚到时会自动连接。移除未选用的签名服务不会中断当前会话。
+
 ## Go RCP
 
 Go 独立行可用 `credentialService.acquire(linkId)` 返回每次连接的 Noise 凭据及可选 `wssRootsPEM`、`grantId`、`onlineUntil`。授权标识缺省为 `linkId`。WSS 监听可用 `tlsService.certificate(linkId)` 获取 `{cert, key}` PEM 字节。Kotlin 通过 `RcpRow` 的 `run` / `serve` 管理单设备，Swift 可向 `RCPLink.run` / `serve` 传入 `RCPRow`。两者均支持按版本撤销、关闭、游标历史及卸载。Kotlin `Grant` 可传入 `wssSocketFactory`、`onlineUntilMillis`，Swift `RCPGrant` 可传入 DER `wssRoots` 和 `onlineUntil`。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
@@ -92,7 +98,7 @@ GOWORK=off GOBIN="$PWD/plugins/go" go install github.com/arcships/rutis-network/
 
 发布某个插件时，在已通过 CI 的 `main` 提交上推送该模块的新版本标签，例如 `link/tcp/v0.1.1`。只有版本标签会触发打包。Ubuntu runner 交叉编译该插件，一次发布五个平台包和一份 `SHA256SUMS`。TCP 包内附带示例 `rutis.json`。gRPC 包的 `plugins/go/` 中是宿主插件，`bin/` 中是独立运行目录或中继的命令。WebRTC 包内的 `browser/` 包含浏览器模块和类型声明。[发布工作流](../../.github/workflows/release.yml)
 
-在拨号宿主配置监听端口、用于验证服务端的 CA 和本机的客户端证书与私钥。默认只拨号一次。
+Go 常驻拨号可以直接使用下面的静态行。配置监听端口、CA 和本机证书，再设置 `reconnect: true`，即使监听端晚启动也会自动重连，无需配置控制服务。Go 静态行省略该选项时只拨一次，Node 参考拨号器也只拨一次。Go 受管拨号默认重试。
 
 ```json
 {
@@ -102,6 +108,7 @@ GOWORK=off GOBIN="$PWD/plugins/go" go install github.com/arcships/rutis-network/
     "name": "go:link-tcp-dial",
     "config": {
       "port": 7443,
+      "reconnect": true,
       "ca": "/path/to/peer-ca.pem",
       "cert": "/path/to/client.pem",
       "key": "/path/to/client.key"

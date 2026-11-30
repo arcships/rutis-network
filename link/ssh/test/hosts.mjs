@@ -8,6 +8,8 @@ import { exec, processFor, row, setup, startHost } from '../../tcp/node/test/fix
 import { manager } from '../../tcp/node/test/fixtures/manager.mjs'
 import { availablePort, sshServer } from '../../tcp/node/test/fixtures/sshd.mjs'
 
+import { prepareLinkConfig } from '../../../scripts/prepare-link-config.mjs'
+
 const project = new URL('../', import.meta.url)
 
 async function listener(env, name) {
@@ -33,6 +35,7 @@ test(
   async (t) => {
     const env = await setup(t)
     await exec('go', ['build', '-o', join(env.goDir, 'link-ssh'), './cmd/link-ssh'], { cwd: project })
+    await exec('go', ['build', '-o', join(env.goDir, 'test-signer'), './testdata/signer'], { cwd: project })
     const first = await listener(env, 'harbor')
     const second = await listener(env, 'island')
     const ssh = await sshServer(env, [
@@ -49,14 +52,26 @@ test(
     }
     const profiles = {
       key,
+      backup: { ...key, identityFile: undefined, signerService: 'backup-signer' },
       wrongHost: { ...key, knownHosts: wrongHosts },
       wrongUserKey: { ...key, identityFile: ssh.hostKey },
     }
     const service = 'ssh-control'
     const isolate = { [service]: 'local-management' }
     const { ui, invoke, until } = manager(env, 'coast', service, isolate)
-    const transport = { ...row('wire', 'go:link-ssh-dial', { controlService: service, profiles }), isolate }
-    const sender = await startHost(env, 'coast', [transport, ui])
+    const labels = { ...isolate, 'backup-signer': 'local-signatures' }
+    const {
+      rows: [transport, attach],
+    } = prepareLinkConfig({
+      rows: [
+        {
+          ...row('wire', 'go:link-ssh-dial', { controlService: service, profiles }),
+          isolate: labels,
+        },
+      ],
+    })
+    const issuer = { ...row('issuer', 'go:ssh-test-signer', { identityFile: ssh.identity }), isolate: labels }
+    const sender = await startHost(env, 'coast', [transport, attach, ui])
     await sender.waitFor(/management socket ready/)
     const initial = await invoke('status')
     assert.equal(initial.phase, 'awaiting-config')
@@ -90,7 +105,7 @@ test(
     await sender.rootCall('rutis/loader.remove', [ui.id])
     await sender.call('harbor', 38)
     const offset = sender.output().length
-    await sender.reload([transport, ui])
+    await sender.reload([transport, attach, ui])
     await sender.waitFor(/management socket ready/, offset)
     assert.deepEqual(await invoke('status'), connected)
     await first.host.rootCall('rutis/loader.remove', ['beacon'])
@@ -122,6 +137,16 @@ test(
     assert.equal((await invoke('status')).phase, 'stopped')
     await invoke('start')
     await sender.call('restarted', 41)
+    await invoke('configure', { profile: 'backup', reconnect: false })
+    await until((s) => s.phase === 'failed')
+    await sender.reload([transport, attach, ui, issuer])
+    await sender.call('restarted', 42)
+    await invoke('configure', { profile: 'key' })
+    await sender.call('restarted', 43)
+    const primary = await invoke('status')
+    await sender.rootCall('rutis/loader.remove', ['issuer'])
+    await sender.call('restarted', 44)
+    assert.deepEqual(await invoke('status'), primary)
     await sender.rootCall('rutis/loader.remove', ['wire'])
     await first.until((s) => s.connections === 0)
   },

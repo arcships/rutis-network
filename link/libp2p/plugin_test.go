@@ -7,8 +7,10 @@ import (
 	"errors"
 	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
+	"net"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -117,6 +119,8 @@ func TestDirectAndRelay(t *testing.T) {
 				listener := start(t, serverCfg, echoService())
 				circuitAddr := serverCfg.Relay + "/p2p-circuit"
 				awaitRelay(t, listener, circuitAddr, false)
+				persistent := start(t, config{KeyFile: clientKey, Dial: circuitAddr + "/p2p/" + serverID.String(), Reconnect: true}, echoService())
+				awaitPhase(t, persistent, "retrying")
 				resources := circuit.DefaultResources()
 				resources.ReservationTTL = 3 * time.Second
 				relay, err := circuit.New(h, circuit.WithResources(resources))
@@ -125,7 +129,14 @@ func TestDirectAndRelay(t *testing.T) {
 				}
 				t.Cleanup(func() { relay.Close() })
 				awaitRelay(t, listener, circuitAddr, true)
-				// The first reservation has expired by the time the dial starts.
+				if s := awaitPhase(t, persistent, "connected"); s.Path != "relay" {
+					t.Fatalf("late reservation used %s", s.Path)
+				}
+				if err := persistent.Stop(); err != nil {
+					t.Fatal(err)
+				}
+				awaitPhase(t, listener, "listening")
+				// Exercise renewal before the next independent dial.
 				time.Sleep(resources.ReservationTTL)
 				awaitRelay(t, listener, circuitAddr, true)
 				roundTrip(t, listener, config{KeyFile: clientKey, Dial: circuitAddr + "/p2p/" + serverID.String()}, mode)
@@ -329,4 +340,27 @@ func TestRevokedPeerGetsNoSecondAck(t *testing.T) {
 	if !found {
 		t.Fatal(next)
 	}
+}
+
+func TestPersistentDialConnectsToLateListener(t *testing.T) {
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := "/ip4/127.0.0.1/udp/" + strconv.Itoa(socket.LocalAddr().(*net.UDPAddr).Port) + "/quic-v1"
+	socket.Close()
+	serverKey, serverID := identity(t)
+	clientKey, clientID := identity(t)
+	d := start(t, config{KeyFile: clientKey, Dial: addr + "/p2p/" + serverID.String(), Reconnect: true}, echoService())
+	awaitPhase(t, d, "retrying")
+	l := start(t, config{KeyFile: serverKey, Listen: addr, AllowPeer: clientID.String()}, echoService())
+	awaitPhase(t, d, "connected")
+	if err := l.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	awaitPhase(t, d, "retrying")
+	if err := l.Start(); err != nil {
+		t.Fatal(err)
+	}
+	awaitPhase(t, d, "connected")
 }

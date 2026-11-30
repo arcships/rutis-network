@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/arcships/rutis/go/rutis"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -344,5 +345,32 @@ func TestCloseWithFailedNotificationStopsSession(t *testing.T) {
 	}
 	if err := <-peerDone; err != transport {
 		t.Fatalf("peer observed %v, want failed notification", err)
+	}
+}
+
+func TestCredentialSourcesDistinguishNotReadyFromRejected(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "grant.json")
+	d := device{provide: fileProvider(path)}
+	if _, err := d.creds(t.Context()); err != ErrProviderUnavailable {
+		t.Fatalf("missing file: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.creds(t.Context()); err == ErrProviderUnavailable || err == nil {
+		t.Fatalf("invalid file: %v", err)
+	}
+	for _, tc := range []struct {
+		code string
+		want error
+	}{
+		{ErrProviderUnavailable.Code(), ErrProviderUnavailable}, {"credential-rejected", credential},
+	} {
+		d.provide = func(context.Context, string) (Credentials, error) {
+			return Credentials{}, &rutis.RemoteError{Code: tc.code, Message: "issuer response"}
+		}
+		if _, err := d.creds(t.Context()); err != tc.want {
+			t.Fatalf("%s: %v", tc.code, err)
+		}
 	}
 }

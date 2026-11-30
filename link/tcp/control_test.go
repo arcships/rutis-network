@@ -86,3 +86,34 @@ func TestControlWaitCancellationAndConcurrentUpdates(t *testing.T) {
 		t.Fatalf("row unload returned %v", err)
 	}
 }
+
+func TestClaimAwaitingListener(t *testing.T) {
+	c := newControl(t.Context(), config{Security: &SecurityPolicy{Mode: "plain"}}, Sessions{}, false, settings{})
+	defer c.stop()
+	c.setRunning()
+	patch := map[string]any{"port": 0}
+	if err := c.Claim("one", "dial", patch); err == nil {
+		t.Fatal("claimed wrong role")
+	}
+	if err := c.Claim("one", "listen", patch); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Claim("two", "listen", patch); err == nil {
+		t.Fatal("claimed twice")
+	}
+	if err := c.Release("two"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Stop(); err == nil {
+		t.Fatal("detached active wrapper")
+	}
+	if err := c.Release("one"); err != nil {
+		t.Fatal(err)
+	}
+	if s := c.snapshot(); s.Phase != "stopped" || s.BoundPort != 0 {
+		t.Fatal(s)
+	}
+	if err := c.Claim("two", "listen", patch); err != nil {
+		t.Fatal(err)
+	}
+}

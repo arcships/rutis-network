@@ -70,3 +70,26 @@ func TestDiscoveryMatchesConfiguredTransport(t *testing.T) {
 		}
 	}
 }
+
+func TestWildcardListenerAdvertisesConcreteAddress(t *testing.T) {
+	for _, tc := range []struct{ bound, host string }{
+		{"0.0.0.0:40000", "192.0.2.1"}, {"[::]:40000", "2001:db8::1"},
+	} {
+		s := source{cfg: sourceConfig{ID: "office"}}
+		status := tcpStatus{Role: "listen", Phase: "listening", SecurityMode: "plain", LocalAddress: tc.bound}
+		if _, err := s.describe(status, nil); err == nil {
+			t.Fatal("advertised wildcard address")
+		}
+		s.cfg.AdvertiseHost = tc.host
+		snap, err := s.describe(status, nil)
+		if err != nil || len(snap.Offers) != 1 {
+			t.Fatal(snap, err)
+		}
+		now := time.Now()
+		candidates := []mdns.Candidate{{Description: &snap.Offers[0], ExpiresAt: now.Add(time.Minute).Format(time.RFC3339Nano)}}
+		target, ok := (dialConfig{ID: "office", SecurityMode: "plain"}).target(candidates, []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("2001:db8::/32")}, now)
+		if !ok || target.Addr().String() != tc.host || target.Port() != 40000 {
+			t.Fatal(target, ok)
+		}
+	}
+}

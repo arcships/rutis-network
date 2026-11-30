@@ -65,6 +65,9 @@ jobs:
             link/tcp/go.sum
       - run: make go-vet GO_MODULES="$GO_MODULES"
       - run: make go-test GO_MODULES="$GO_MODULES"
+      - name: Compile Tailscale host acceptance tests
+        if: matrix.module == 'link/tailscale'
+        run: sh scripts/in-go-module.sh link/tailscale go test -mod=readonly -tags rutishost -run '^$' ./...
 
   typescript:
     name: TypeScript / ${{ matrix.package }}

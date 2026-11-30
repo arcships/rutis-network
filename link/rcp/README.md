@@ -4,6 +4,8 @@
 
 `go:link-rcp` connects one rutis device per configuration row. Both ends dial an opaque WebSocket relay, or a client dials a daemon listener directly. The Go runtime shares the plugin process across rows. Each row owns its socket, session, credential callback and retry loop. The host starts and stops the plugin process. Removing a row drains its connection. To revoke an active device, remove its row and revoke the grant at the issuer.
 
+A Go dialer waits with backoff for a missing `credentialFile`. An existing invalid grant follows the credential rejection policy. A Go credential service can return `rcp.ErrProviderUnavailable` directly for a temporary outage. Across plugin processes, the RPC error must carry the code `credential-provider-unavailable` on the returned error itself.
+
 ## Configure a host
 
 Build `go build -o /path/to/project/plugins/go/link-rcp ./cmd/link-rcp` from this directory. Register the Go runtime directory and one row in the project's `rutis.json`.

@@ -94,7 +94,7 @@ func (cfg config) validate() error {
 			} else if p.ClientIDFile == "" || p.ClientSecretFile == "" {
 				return errors.New("incomplete Access credential files")
 			}
-			if (cfg.TCPService != "" || p.ServerName != "") && !validDNS(p.ServerName) {
+			if p.ServerName != "" && !validDNS(p.ServerName) {
 				return errors.New("invalid origin certificate servername")
 			}
 		}
@@ -192,6 +192,12 @@ func NewPlugin(providers CredentialProviders) *rutis.Definition {
 			}
 			c := newControl(row, cfg, tcp)
 			c.life = life
+			if tcp != nil {
+				var lease tcpLease
+				if err := row.Use(cfg.TCPService, &lease); err == nil {
+					c.lease = &lease
+				}
+			}
 			row.Effect(func(ctx context.Context) error { return c.stop(ctx) })
 			if cfg.ControlService != "" {
 				row.Provide(cfg.ControlService, c)

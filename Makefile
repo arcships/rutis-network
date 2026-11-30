@@ -72,6 +72,7 @@ typecheck:
 	@set -e; for pkg in $(TS_PACKAGES); do echo "Typecheck $$pkg"; npm run typecheck --prefix "$$pkg"; done
 
 ts-test:
+	node --test scripts/prepare-link-config.test.mjs
 	@set -e; for pkg in $(TS_PACKAGES); do echo "Test $$pkg"; npm run test:unit --prefix "$$pkg"; done
 
 list-go:

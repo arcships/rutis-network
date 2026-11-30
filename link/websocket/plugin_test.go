@@ -3,12 +3,13 @@ package wslink
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,7 +22,11 @@ import (
 func testListener(t *testing.T, interval time.Duration, sessions tcp.Sessions) (string, *tls.Config) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	l := &listener{path: "/rutis", tokenSum: sha256.Sum256([]byte("pair")), sessions: sessions, ctx: ctx, row: ctx, pingInterval: interval}
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("pair"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	l := &listener{path: "/rutis", tokenFile: tokenFile, sessions: sessions, ctx: ctx, row: ctx, pingInterval: interval}
 	server := httptest.NewTLSServer(l)
 	t.Cleanup(func() {
 		cancel()
@@ -36,7 +41,7 @@ func testListener(t *testing.T, interval time.Duration, sessions tcp.Sessions) (
 
 func TestExplicitAnonymousUpgrade(t *testing.T) {
 	for _, cfg := range []config{{Address: "ws://localhost"}, {Address: "wss://localhost", Anonymous: true}, {Address: "ws://localhost", Anonymous: true, TokenFile: "private"}} {
-		if _, _, err := cfg.endpoint(); err == nil {
+		if _, err := cfg.endpoint(); err == nil {
 			t.Fatal("mixed policies accepted")
 		}
 	}
@@ -53,11 +58,11 @@ func TestExplicitAnonymousUpgrade(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg := config{Address: "ws" + strings.TrimPrefix(server.URL, "http"), Anonymous: true}
-	u, token, err := cfg.endpoint()
+	u, err := cfg.endpoint()
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, _, err := dial(t.Context(), u.String(), token, nil)
+	conn, _, err := dial(t.Context(), u.String(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

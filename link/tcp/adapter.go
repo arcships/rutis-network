@@ -252,12 +252,18 @@ func (c *control) dialLoop(ctx context.Context, dest target) {
 
 func (c *control) bind(ctx context.Context, dest target) (net.Listener, *tls.Config, error) {
 	c.phase("starting")
-	identity, err := c.identity(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
+	var identity *tls.Config
 	if c.credentials != nil {
-		identity.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return c.identity(hello.Context()) }
+		// Resolve the current identity at ClientHello, including the first one.
+		identity = &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: x509.NewCertPool(), SessionTicketsDisabled: true,
+			GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) { return c.identity(hello.Context()) },
+		}
+	} else {
+		var err error
+		identity, err = c.identity(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	dest.Host = c.config.BindHost
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", dest.address())

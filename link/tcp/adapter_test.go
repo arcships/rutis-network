@@ -7,12 +7,14 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"math/big"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -289,5 +291,99 @@ func TestListenerReportsHandshakeFailureWhileRowIsRunning(t *testing.T) {
 	}
 	if err != nil || s.LastError == "" {
 		t.Fatalf("listener error was lost: %v %v", s, err)
+	}
+}
+
+func TestListenerWaitsForDynamicIdentityAtHandshake(t *testing.T) {
+	server, client := testTLSConfigs(t)
+	cert := server.Certificates[0]
+	der, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})
+	material := tlsMaterial{CA: chain, Cert: chain, Key: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})}
+	c := newControl(t.Context(), config{BindHost: "127.0.0.1"}, Sessions{}, false, settings{})
+	var revision atomic.Int32
+	c.credentials = func(ctx context.Context, role string) (tlsMaterial, error) {
+		if revision.Load() == 2 {
+			return tlsMaterial{CA: []byte("invalid material")}, nil
+		}
+		if role != "listen" || revision.Load() != 1 {
+			return tlsMaterial{}, errCredentials
+		}
+		return material, nil
+	}
+	port := 0
+	listener, identity, err := c.bind(t.Context(), target{Port: &port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	for _, version := range []int32{0, 1, 2, 0} {
+		available := version == 1
+		revision.Store(version)
+		done := make(chan error, 1)
+		go func() {
+			raw, err := listener.Accept()
+			if err == nil {
+				var conn *tls.Conn
+				conn, err = AdmitTLS(t.Context(), raw, identity)
+				if conn != nil {
+					conn.Close()
+				}
+			}
+			done <- err
+		}()
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", listener.Addr().String(), client)
+		if conn != nil {
+			conn.Close()
+		}
+		admission := <-done
+		if (err == nil) != available || (admission == nil) != available {
+			t.Fatalf("ready=%t, dial=%v, admission=%v", available, err, admission)
+		}
+	}
+}
+
+func TestUnloadCancelsPendingListenerCredentialRequest(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := newControl(ctx, config{BindHost: "127.0.0.1"}, Sessions{}, false, settings{})
+	entered := make(chan struct{})
+	c.credentials = func(ctx context.Context, role string) (tlsMaterial, error) {
+		close(entered)
+		<-ctx.Done()
+		return tlsMaterial{}, ctx.Err()
+	}
+	port := 0
+	listener, identity, err := c.bind(ctx, target{Port: &port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); c.accept(ctx, listener, identity, 1) }()
+	_, client := testTLSConfigs(t)
+	dialed := make(chan error, 1)
+	go func() {
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", listener.Addr().String(), client)
+		if conn != nil {
+			conn.Close()
+		}
+		dialed <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("provider never received ClientHello")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("listener still waiting for credentials after unload")
+	}
+	if err := <-dialed; err == nil {
+		t.Fatal("pending credential request admitted")
 	}
 }

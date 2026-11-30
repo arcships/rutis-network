@@ -4,6 +4,8 @@
 
 Install `link-websocket` on both hosts. B runs `go:link-websocket-listen`. A runs `go:link-websocket-dial`. Each plugin attaches its admitted WebSocket directly to its own `rutis/sessions` service. Either host can then call services from the other. This version uses an explicitly configured endpoint.
 
+A credential service implements only the method its row calls: `acquire(address)` on dial or `redeem(path, token)` on listen. File-backed dialers reread `tokenFile` on every attempt and listeners reread it for each new Upgrade. Replace the file atomically on both ends. Unreadable or malformed files deny new connections. Already admitted sessions keep their grant.
+
 ## Configure the two hosts
 
 1. Build from the repository root. Install the resulting binary in the directory configured by `runtimes.go.dir` on both hosts.

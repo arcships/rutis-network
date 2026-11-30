@@ -74,6 +74,8 @@ The first release uses a Service Auth policy scoped to a specific machine token.
 
 ## Host configuration
 
+With a current Go TCP plugin, omit the port on the dedicated row. Cloudflared claims the matching stopped or awaiting-config row, sets its port and starts it. A second owner, an active row or a role mismatch is rejected. For a pinned TLS dialer, configure the pin on the TCP row and omit the origin certificate name in the Cloudflared profile. With an older TCP plugin, explicitly stop the dedicated row with `autoStart: false`.
+
 For the mTLS variant, also install the Go TCP plugin binary from PR #16 in `plugins/go`. The following rows configure a dedicated TCP instance on each host. Each deployment profile binds the public hostname, the name on the origin certificate, and the credential references together. Runtime callers can select a declared profile, so a target change cannot send an existing credential to a caller-supplied hostname.
 
 ```json
@@ -86,7 +88,7 @@ For the mTLS variant, also install the Go TCP plugin binary from PR #16 in `plug
       "name": "go:link-tcp-dial",
       "isolate": { "office-tcp": "office-internal" },
       "config": {
-        "controlService": "office-tcp", "autoStart": false, "reconnect": true,
+        "controlService": "office-tcp", "reconnect": true,
         "ca": "/etc/rutis/pki/ca.pem", "cert": "/etc/rutis/pki/client.pem", "key": "/etc/rutis/pki/client.key"
       }
     },
@@ -118,7 +120,7 @@ On the origin host, set `"id": "office"` and use the same Go runtime with the fo
     "id": "wire", "name": "go:link-tcp-listen",
     "isolate": { "origin-tcp": "origin-internal" },
     "config": {
-      "controlService": "origin-tcp", "autoStart": false,
+      "controlService": "origin-tcp",
       "ca": "/etc/rutis/pki/ca.pem", "cert": "/etc/rutis/pki/server.pem", "key": "/etc/rutis/pki/server.key"
     }
   },

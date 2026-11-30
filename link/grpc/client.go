@@ -36,8 +36,16 @@ func (id Identity) TLSConfig() (*tls.Config, error) {
 	return id.tlsConfig(true)
 }
 
+var errTLSFilesPending = errors.New("TLS identity files not available yet")
+
 func (id Identity) tlsConfig(requireCert bool) (*tls.Config, error) {
+	if id.CAFile == "" || (requireCert || id.CertFile != "" || id.KeyFile != "") && (id.CertFile == "" || id.KeyFile == "") {
+		return nil, errors.New("missing TLS identity path")
+	}
 	ca, err := os.ReadFile(id.CAFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errTLSFilesPending
+	}
 	if err != nil {
 		return nil, errors.New("unable to read CA file")
 	}
@@ -48,6 +56,9 @@ func (id Identity) tlsConfig(requireCert bool) (*tls.Config, error) {
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert}
 	if requireCert || id.CertFile != "" || id.KeyFile != "" {
 		cert, err := tls.LoadX509KeyPair(id.CertFile, id.KeyFile)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errTLSFilesPending
+		}
 		if err != nil {
 			return nil, errors.New("invalid certificate/key pair")
 		}
@@ -238,7 +249,7 @@ func (c *Client) Start() error {
 		c.cancel = nil
 	}
 	conn, err := c.newConn()
-	if err != nil {
+	if err != nil && !errors.Is(err, errTLSFilesPending) {
 		return err
 	}
 	c.previousGeneration = 0
@@ -270,8 +281,7 @@ func (c *Client) run(ctx context.Context, conn *grpc.ClientConn) {
 	for {
 		c.set(ClientStatus{Phase: "connecting"})
 		started := time.Now()
-		// Start validated the first connection. Each retry uses the current
-		// trust roots and identity, even after a partially installed rotation.
+		// Read current files after a delayed secret mount or certificate rotation.
 		var err error
 		if conn == nil {
 			conn, err = c.newConn()

@@ -86,3 +86,11 @@ func TestStopWhileSessionIsOpening(t *testing.T) {
 		t.Fatal("late session was not ended")
 	}
 }
+
+func TestManualStartRequiresControlService(t *testing.T) {
+	off := false
+	err := apply(nil, config{PairID: "lab", SignalingService: "signals", AutoStart: &off})
+	if err == nil || err.Error() != "manual start requires controlService" {
+		t.Fatalf("unexpected configuration result: %v", err)
+	}
+}
