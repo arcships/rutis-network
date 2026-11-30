@@ -74,7 +74,11 @@ go -C link/cloudflared build -o ../../plugins/go/business ./example/business
 
 ## 部署与配置
 
-使用当前 Go TCP 插件时，专用 TCP 行可以省略端口。Cloudflared 接管角色匹配且已停止或正在等配置的行，设置端口并启动。已有所有者、已有活动连接或角色不匹配时拒绝接管。使用 TLS 指纹校验时，在 TCP 行设置指纹，Cloudflared profile 省略源站证书名。旧版 TCP 插件仍需显式配置 `autoStart: false`。
+使用当前 Go TCP 插件时，专用 TCP 行可以省略端口。Cloudflared 接管角色匹配且已停止或正在等配置的行，设置端口并启动。已独立运行的 TCP 行、其他配置行占用的 TCP 行以及角色不匹配的行都会拒绝接管。
+
+同一作用域中具有相同配置行 ID 的 Cloudflared 实例重启后，TCP 会确认原实例已退出，再按新实例的端口启动，即使使用 `forwardPort: 0` 也能恢复。原实例仍然存活或探测超时时，TCP 保留原有归属。若希望宿主在进程异常退出后自动拉起替代实例，设置 `runtimes.go.restart` 为 `"on-failure"`。自动接管需要同时使用支持此功能的 Cloudflared 和 Go TCP 插件。
+
+使用 TLS 指纹校验时，在 TCP 行设置指纹，Cloudflared profile 省略源站证书名。旧版 TCP 插件仍需显式配置 `autoStart: false`。
 
 如需 mTLS，将 PR #16 的 Go TCP 插件二进制也安装到两端的 `plugins/go`。以下配置在两端分别为隧道分配专用 TCP 行。每个 profile 固定绑定公网主机名、源站证书名和凭据引用。运行时只能选择已声明的 profile，以免把现有令牌发给任意输入的域名。
 

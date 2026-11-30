@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"testing"
+
+	"github.com/arcships/rutis/go/rutis"
 )
 
 func TestDialTarget(t *testing.T) {
@@ -115,5 +117,96 @@ func TestClaimAwaitingListener(t *testing.T) {
 	}
 	if err := c.Claim("two", "listen", patch); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRecoverClaimAfterOwnerExit(t *testing.T) {
+	c := newControl(t.Context(), config{BindHost: "127.0.0.1", Security: &SecurityPolicy{Mode: "plain"}}, Sessions{}, false, settings{})
+	defer c.stop()
+	patch := map[string]any{"port": 0}
+	alive := true
+	var probeError error
+	calls := 0
+	old := func(context.Context) (bool, error) {
+		calls++
+		return alive, probeError
+	}
+	fresh := func(context.Context) (bool, error) { return true, nil }
+	claim := func(row, token string, p func(context.Context) (bool, error)) error {
+		return c.ClaimForRow(t.Context(), row, token, "listen", patch, p)
+	}
+	if err := claim("site/cloud", "first", old); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim("other/cloud", "second", fresh); err == nil || calls != 0 {
+		t.Fatal("another row contacted or replaced the owner")
+	}
+	if err := claim("site/cloud", "second", fresh); err == nil {
+		t.Fatal("live owner replaced")
+	}
+	probeError = context.DeadlineExceeded
+	if err := claim("site/cloud", "second", fresh); err == nil {
+		t.Fatal("inconclusive probe allowed takeover")
+	}
+	probeError = &rutis.RemoteError{Code: "peer-gone"}
+	if err := claim("other/cloud", "second", fresh); err == nil {
+		t.Fatal("unrelated row adopted orphan")
+	}
+	if err := c.ClaimForRow(t.Context(), "site/cloud", "second", "listen", map[string]any{"port": -1}, fresh); err == nil || c.owner.token != "first" {
+		t.Fatal("bad recovery patch changed ownership")
+	}
+	if err := claim("site/cloud", "second", fresh); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Release("first"); err != nil || c.owner.token != "second" {
+		t.Fatal("stale release cleared replacement")
+	}
+	if err := c.Claim("first", "listen", patch); err == nil {
+		t.Fatal("legacy claim took over a managed row")
+	}
+	if err := c.Release("second"); err != nil {
+		t.Fatal(err)
+	}
+	alive, probeError = false, nil
+	if err := claim("site/cloud", "third", old); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim("site/cloud", "fourth", fresh); err != nil {
+		t.Fatalf("retired row prevented replacement: %v", err)
+	}
+}
+
+func TestLateOwnerProbeCannotReplaceNewClaim(t *testing.T) {
+	c := newControl(t.Context(), config{BindHost: "127.0.0.1", Security: &SecurityPolicy{Mode: "plain"}}, Sessions{}, false, settings{})
+	defer c.stop()
+	probing, finish := make(chan struct{}), make(chan struct{})
+	slow := func(ctx context.Context) (bool, error) {
+		close(probing)
+		select {
+		case <-finish:
+			return false, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	live := func(context.Context) (bool, error) { return true, nil }
+	claim := func(row, token string, probe func(context.Context) (bool, error)) error {
+		return c.ClaimForRow(t.Context(), row, token, "listen", map[string]any{"port": 0}, probe)
+	}
+	if err := claim("a", "old", slow); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- claim("a", "replacement", live) }()
+	<-probing
+	if err := c.Release("old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim("b", "current", live); err != nil {
+		t.Fatal(err)
+	}
+	close(finish)
+	if err := <-result; err == nil || c.owner.token != "current" {
+		t.Fatal("stale probe displaced the current owner")
 	}
 }

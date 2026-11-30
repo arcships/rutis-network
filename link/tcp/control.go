@@ -21,7 +21,7 @@ type control struct {
 
 	// Serialize lifecycle changes through cancellation and worker exit.
 	// Network callbacks take only mu, so a command can wait for them here.
-	owner    string // protected by commands; only the claiming wrapper may reconfigure the row
+	owner    *claimOwner // protected by commands
 	commands sync.Mutex
 	cancel   context.CancelFunc
 	done     chan struct{}
@@ -208,51 +208,13 @@ func (c *control) setRunning() {
 	}
 }
 
-// Claim configures and starts a dedicated row atomically for a local wrapper.
-func (c *control) Claim(owner, role string, patch map[string]any) error {
-	c.commands.Lock()
-	defer c.commands.Unlock()
-	if err := c.row.Err(); err != nil {
-		return err
-	}
-	s := c.snapshot()
-	if owner == "" || s.Role != role || (c.owner != "" && c.owner != owner) {
-		return errors.New("TCP row unavailable for claim")
-	}
-	if c.owner == owner {
-		return nil
-	}
-	if s.Desired != "stopped" && s.Phase != "awaiting-config" {
-		return errors.New("TCP row is active")
-	}
-	if _, ok := patch["port"]; !ok || patch["port"] == nil {
-		return errors.New("claim requires a port")
-	}
-	if err := c.configure(patch); err != nil {
-		return err
-	}
-	c.owner = owner
-	c.setRunning()
-	return nil
-}
-
-func (c *control) Release(owner string) error {
-	c.commands.Lock()
-	defer c.commands.Unlock()
-	if owner != "" && c.owner == owner {
-		c.stopLocked()
-		c.owner = ""
-	}
-	return nil
-}
-
 func (c *control) Start() error {
 	c.commands.Lock()
 	defer c.commands.Unlock()
 	if err := c.row.Err(); err != nil {
 		return err
 	}
-	if c.owner != "" {
+	if c.owner != nil {
 		return errors.New("TCP row is claimed")
 	}
 	if c.snapshot().Config.Port == nil {
@@ -268,7 +230,7 @@ func (c *control) Stop() error {
 	}
 	c.commands.Lock()
 	defer c.commands.Unlock()
-	if c.owner != "" {
+	if c.owner != nil {
 		return errors.New("TCP row is claimed")
 	}
 	c.stopLocked()
@@ -301,18 +263,23 @@ func (c *control) Configure(patch map[string]any) error {
 	if err := c.row.Err(); err != nil {
 		return err
 	}
-	if c.owner != "" {
+	if c.owner != nil {
 		return errors.New("TCP row is claimed")
 	}
 	return c.configure(patch)
 }
 
+func (c *control) patched(current settings, patch map[string]any) (settings, error) {
+	next, err := current.patch(patch, c.dial)
+	if err == nil && c.config.Security != nil && next.ServerName != "" {
+		return settings{}, errors.New("servername override requires legacy mTLS")
+	}
+	return next, err
+}
+
 func (c *control) configure(patch map[string]any) error {
 	old := c.snapshot()
-	next, err := old.Config.patch(patch, c.dial)
-	if err == nil && c.config.Security != nil && next.ServerName != "" {
-		return errors.New("servername override requires legacy mTLS")
-	}
+	next, err := c.patched(old.Config, patch)
 	if err != nil {
 		return err
 	}
