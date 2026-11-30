@@ -33,9 +33,13 @@ export function delay(ms: number, signal: AbortSignal) {
   })
 }
 
-export function attachChannel(dc: RTCDataChannel, lifetime: AbortController) {
+export function attachChannel(dc: RTCDataChannel, lifetime: AbortController, onlineUntil = Infinity) {
   const { signal } = lifetime
   const fail = (code: string) => lifetime.abort(new Error(code))
+  function checkGrant() {
+    if (Date.now() >= onlineUntil) fail('pairing-denied')
+    signal.throwIfAborted()
+  }
   dc.binaryType = 'arraybuffer'
   dc.bufferedAmountLowThreshold = highWater / 2
   const opened = Promise.withResolvers<void>()
@@ -77,6 +81,7 @@ export function attachChannel(dc: RTCDataChannel, lifetime: AbortController) {
     delivering = true
     void (async () => {
       const receiver = await abortable(mounted.promise, signal)
+      checkGrant()
       await abortable(receiver.receive(data), signal)
       signal.throwIfAborted()
       delivering = false
@@ -86,6 +91,7 @@ export function attachChannel(dc: RTCDataChannel, lifetime: AbortController) {
   dc.onmessage = ({ data }) => {
     if (signal.aborted) return
     try {
+      checkGrant()
       if (!(data instanceof ArrayBuffer)) throw Error()
       accept(new Uint8Array(data))
     } catch {
@@ -122,6 +128,7 @@ export function attachChannel(dc: RTCDataChannel, lifetime: AbortController) {
         offset += n
         first = false
         if (offset === data.length) ack = done
+        checkGrant()
         dc.send(record)
       } while (offset < data.length)
       await abortable(done.promise, signal)
@@ -135,7 +142,7 @@ export function attachChannel(dc: RTCDataChannel, lifetime: AbortController) {
   return {
     opened: opened.promise,
     async serve(sessions: Sessions, maxSize: number, connected: () => void) {
-      signal.throwIfAborted()
+      checkGrant()
       const limit = Math.min(recordLimit, maxSize || recordLimit)
       if (limit < 6) throw Error('incompatible-channel')
       try {
@@ -160,7 +167,7 @@ export function attachChannel(dc: RTCDataChannel, lifetime: AbortController) {
               .catch(() => {})
           throw error
         }
-        signal.throwIfAborted()
+        checkGrant()
         mounted.resolve(near)
         connected()
         signal.throwIfAborted()

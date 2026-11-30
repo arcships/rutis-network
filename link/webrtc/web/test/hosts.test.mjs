@@ -312,6 +312,12 @@ test(
             async () => (await web.status()).route === route && (await web.call('sensor', 21))[1] === 21,
             diag,
           )
+          // Route polling runs every 500 ms on an attached channel.
+          const snapshot = () => web.tab.evaluate(() => link.lifecycle.waitEvents())
+          const attached = await snapshot()
+          assert.equal(attached.active[0]?.stage, 'attached')
+          await new Promise((resolve) => setTimeout(resolve, 1100))
+          assert.deepEqual((await snapshot()).cursor, attached.cursor)
           const before = await native.manage('status')
           assert.equal(before.route, route)
           assert.equal(before.pairId, pairId)

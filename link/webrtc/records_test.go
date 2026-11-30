@@ -3,11 +3,23 @@ package webrtclink
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/arcships/rutis-network/link/tcp"
 )
+
+func TestExpiredOnlineGrant(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	w := &wire{ctx: ctx, cancel: cancel, onlineUntil: time.Now().Add(-time.Second)}
+	if w.take([]byte{1, 0, 0, 0, 0}) || !errors.Is(context.Cause(ctx), errDenied) {
+		t.Fatal("expired online grant accepted")
+	}
+	if err := w.serve(t.Context(), tcp.Sessions{}, recordLimit, func() { t.Error("mounted expired grant") }); !errors.Is(err, errDenied) {
+		t.Fatal(err)
+	}
+}
 
 func TestRecordBoundaries(t *testing.T) {
 	newReceiver := func() *wire { return &wire{ctx: context.Background(), messages: make(chan []byte, 1)} }

@@ -1,4 +1,5 @@
 import type { Description, Grant } from '../shared/signaling.ts'
+import { LinkRow } from '../../../../lifecycle/js/row.mjs'
 import type { LinkOptions, LinkStatus, Settings, WebRtcLink } from './types.ts'
 import { abortable, attachChannel, delay } from './channel.ts'
 
@@ -73,16 +74,37 @@ function serversFor(grant: Grant, policy: RTCIceTransportPolicy) {
   return iceServers
 }
 
+function onlineDeadline(value: string | undefined) {
+  if (value == null) return Infinity
+  // Date.parse accepts partial dates and rolls invalid calendar days forward.
+  const match =
+    typeof value === 'string' &&
+    /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.exec(value)
+  if (!match) throw Error('invalid-grant')
+  const time = Date.parse(value)
+  const wall = new Date(match[1] + 'Z')
+  if (
+    !Number.isFinite(time) ||
+    !Number.isFinite(wall.getTime()) ||
+    wall.toISOString().slice(0, 19) !== match[1]
+  )
+    throw Error('invalid-grant')
+  return time
+}
+
 async function connect(
   { signaling, sessions }: Pick<LinkOptions, 'signaling' | 'sessions'>,
   config: Settings,
   grant: Grant,
   parent: AbortSignal,
   update: (patch: Partial<LinkStatus>) => void,
+  onAttached: () => void,
 ) {
   const expiry = Date.parse(grant.expiresAt)
   const remaining = expiry - Date.now()
   if (!(remaining > 0)) throw Error('invalid-grant')
+  const onlineUntil = onlineDeadline(grant.onlineUntil)
+  if (Date.now() >= onlineUntil) throw Error('pairing-denied')
   const pc = new RTCPeerConnection({
     iceServers: serversFor(grant, config.iceTransportPolicy),
     iceTransportPolicy: config.iceTransportPolicy,
@@ -95,6 +117,13 @@ async function connect(
   let wire: ReturnType<typeof attachChannel> | undefined,
     disconnected: number | undefined,
     statsTimer: number | undefined
+  let onlineTimer: ReturnType<typeof setTimeout> | undefined
+  function expireOnline() {
+    const left = onlineUntil - Date.now()
+    if (left <= 0) life.abort(Error('pairing-denied'))
+    else if (Number.isFinite(left)) onlineTimer = setTimeout(expireOnline, Math.min(left, 2147483647))
+  }
+  expireOnline()
   const attached = Promise.withResolvers<ReturnType<typeof attachChannel>>()
   const timeout = setTimeout(() => life.abort(Error('invalid-grant')), Math.min(remaining, 2147483647))
   function attach(dc: RTCDataChannel) {
@@ -109,7 +138,7 @@ async function connect(
       life.abort(Error('incompatible-channel'))
       return
     }
-    wire = attachChannel(dc, life)
+    wire = attachChannel(dc, life, onlineUntil)
     attached.resolve(wire)
   }
   pc.ondatachannel = (e) =>
@@ -233,6 +262,7 @@ async function connect(
           backoff = Math.min(backoff * 2, 3000)
         }
       }
+      if (next.onlineUntil != null && next.onlineUntil !== grant.onlineUntil) throw Error('pairing-denied')
       const remaining = Date.parse(next.expiresAt) - Date.now()
       if (
         typeof next.attemptId !== 'string' ||
@@ -267,6 +297,7 @@ async function connect(
       if (!signal.aborted) update({ phase: 'connected', route, lastError: undefined })
     }
     await channel.serve(sessions, pc.sctp?.maxMessageSize ?? 0, () => {
+      onAttached()
       update({ phase: 'connected', lastError: undefined })
       void renew().catch((error) => life.abort(error))
       void refresh()
@@ -276,6 +307,7 @@ async function connect(
     life.abort(Error('channel-closed'))
     clearTimeout(timeout)
     clearTimeout(disconnected)
+    clearTimeout(onlineTimer)
     clearInterval(statsTimer)
     parent.removeEventListener('abort', stop)
     pc.close()
@@ -311,6 +343,8 @@ export function createWebRtcLink({ sessions, signaling, config: initial }: LinkO
     reconnect: initial.reconnect ?? true,
   }
   validate(config)
+  const history = new LinkRow()
+  let unloaded = false
   const instance = crypto.randomUUID()
   let revision = 0,
     after: string | null = null,
@@ -337,12 +371,15 @@ export function createWebRtcLink({ sessions, signaling, config: initial }: LinkO
     commands = result.catch(() => {})
     return result
   }
-  async function run(signal: AbortSignal) {
+  async function run(parent: AbortSignal) {
     let backoff = 500
-    while (!signal.aborted) {
+    while (!parent.aborted) {
+      const attempt = history.begin(parent, config.pairId),
+        signal = attempt.signal
       const started = Date.now()
       update({ phase: 'pairing', route: 'unknown', retryAt: undefined })
       try {
+        signal.throwIfAborted()
         let grant
         while (!grant) {
           grant = await signalCall(
@@ -360,9 +397,17 @@ export function createWebRtcLink({ sessions, signaling, config: initial }: LinkO
           throw Error('invalid-grant')
         after = grant.attemptId
         update({ phase: 'negotiating' })
-        await connect({ signaling, sessions }, config, grant, signal, update)
+        await connect({ signaling, sessions }, config, grant, signal, update, attempt.attached)
+        attempt.finish()
       } catch (error) {
-        if (signal.aborted) return
+        attempt.finish(
+          error instanceof Error && codes.has(error.message) ? error.message : 'connection-failed',
+        )
+        if (signal.aborted) {
+          if (!parent.aborted)
+            update({ phase: 'failed', route: 'unknown', lastError: signal.reason?.message ?? 'stopped' })
+          return
+        }
         const code = error instanceof Error && codes.has(error.message) ? error.message : 'connection-failed'
         if (fatal.has(code) || !config.reconnect) {
           update({ phase: 'failed', route: 'unknown', lastError: code })
@@ -386,11 +431,18 @@ export function createWebRtcLink({ sessions, signaling, config: initial }: LinkO
     await worker
   }
   function launch() {
+    if (unloaded) throw Error('unloaded')
     lifetime = new AbortController()
     update({ ...config, desired: 'running', retryCount: 0, lastError: undefined, retryAt: undefined })
     worker = run(lifetime.signal)
   }
   const api: WebRtcLink = {
+    lifecycle: history.control,
+    async unload() {
+      unloaded = true
+      await api.stop()
+      await history.end()
+    },
     status: () => ({ ...state }),
     async waitForChange(cursor: string, signal?: AbortSignal) {
       if (cursor === state.cursor) await (signal ? abortable(changed.promise, signal) : changed.promise)

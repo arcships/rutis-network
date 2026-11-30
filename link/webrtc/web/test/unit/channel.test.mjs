@@ -128,6 +128,51 @@ test('stopping a pending pairing ignores late replies; denial fails before sessi
   await link.stop()
 })
 
+test('partial dates and invalid calendar days cannot extend online authorization', async () => {
+  for (const onlineUntil of ['2099', '2099-02-31T12:00:00Z']) {
+    const link = createWebRtcLink({
+      config: { pairId: 'one', reconnect: false },
+      sessions: {
+        open() {
+          assert.fail('unexpected session')
+        },
+      },
+      signaling: {
+        acquire: async () => ({
+          attemptId: 'new',
+          role: 'offerer',
+          expiresAt: new Date(Date.now() + 60000).toISOString(),
+          onlineUntil,
+        }),
+        publish() {},
+        receive() {},
+      },
+    })
+    await link.start()
+    while (link.status().phase !== 'failed') await link.waitForChange(link.status().cursor)
+    assert.equal(link.status().lastError, 'invalid-grant')
+    await link.stop()
+  }
+})
+
+test('expired online authorization fences a resumed channel before mount', async () => {
+  const life = new AbortController()
+  const wire = attachChannel({ readyState: 'open', bufferedAmount: 0 }, life, Date.now() - 1)
+  await assert.rejects(
+    wire.serve(
+      {
+        open() {
+          assert.fail('expired grant opened a session')
+        },
+      },
+      16384,
+      () => {},
+    ),
+    /pairing-denied/,
+  )
+  assert.equal(life.signal.reason.message, 'pairing-denied')
+})
+
 test('an oversized send closes the wire before emitting a record', async () => {
   const lifetime = new AbortController()
   const wire = attachChannel(
@@ -291,4 +336,44 @@ test('a waiting browser tab leaves the established session able to renew TURN', 
   await publish('b', next.attemptId, 'answer')
   await assert.rejects(handle('a', 'acquire', renew))
   await assert.rejects(publish('a', rotation.attemptId, 'offer'))
+})
+
+test('host revocation cancels a pending pairing and a stale provider cannot mount', async () => {
+  const pending = Promise.withResolvers()
+  let opened = 0
+  const link = createWebRtcLink({
+    sessions: {
+      open() {
+        opened++
+      },
+    },
+    signaling: {
+      acquire() {
+        return pending.promise
+      },
+      receive() {
+        throw Error('unexpected')
+      },
+      publish() {
+        throw Error('unexpected')
+      },
+    },
+    config: { pairId: 'office', autoStart: false },
+  })
+  await link.start()
+  const s = await link.lifecycle.waitEvents()
+  await link.lifecycle.revoke(s.cursor.instance, 'office', s.revision)
+  pending.resolve({
+    attemptId: 'late',
+    role: 'offerer',
+    expiresAt: new Date(Date.now() + 50000).toISOString(),
+  })
+  const events = await link.lifecycle.waitEvents(s.cursor)
+  assert.equal(events.events.filter((e) => e.stage === 'ended' && e.reason === 'revoked').length, 1)
+  await link.start()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(opened, 0)
+  assert.equal(link.status().lastError, 'revoked')
+  await link.unload()
+  assert.equal((await link.lifecycle.waitEvents()).ended, true)
 })

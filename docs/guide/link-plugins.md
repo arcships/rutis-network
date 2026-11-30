@@ -47,6 +47,10 @@ SSH profile 可配置 `signerService`，提供 `publicKey(profile)` 及 `sign(pr
 
 ## WebRTC 浏览器与原生连接
 
+使用 `pairId` 主动撤销在线或协商中的配对。Go 使用行服务，浏览器使用 `link.lifecycle`，销毁浏览器实例时调用 `link.unload()`。网络路由改变和 TURN 续期沿用本次授权，撤销后重新授权并显式启动可发起新连接。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
+
+可信信令方可在首次配对授权中提供 RFC 3339 时间 `onlineUntil`。Pion 和浏览器到期以 `pairing-denied` 终止，并在交付业务数据前复核期限。`expiresAt` 继续约束协商。TURN 续期可省略 `onlineUntil` 或重复原值。新的在线授权通过一次新配对接入。
+
 网页可与另一网页或原生宿主双向调用 rutis 服务。`go:link-webrtc` 和页面适配器都支持自动连接、动态改配、直连和强制 TURN 中继。配对信令可复用应用现有登录，示例提供 HTTP 信令，支持在同一会话内续签临时 TURN 凭据。[构建、配置、运行示例和管理接口](../design/08-link-webrtc.md)
 
 ## Go 版 libp2p
