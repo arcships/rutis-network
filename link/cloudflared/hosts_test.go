@@ -2,6 +2,9 @@ package cloudflared
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -48,13 +51,15 @@ func TestHostInterconnect(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Run("builtin", func(t *testing.T) { hostPair(t, host, cloudflared, plugins, false) })
+	t.Run("builtin", func(t *testing.T) { hostPair(t, host, cloudflared, plugins, "builtin") })
 	if tcp != "" {
-		t.Run("managed-tcp", func(t *testing.T) { hostPair(t, host, cloudflared, plugins, true) })
+		for _, policy := range []string{"mtls", "pin"} {
+			t.Run(policy, func(t *testing.T) { hostPair(t, host, cloudflared, plugins, policy) })
+		}
 	}
 }
 
-func hostPair(t *testing.T, host, cloudflared, plugins string, managed bool) {
+func hostPair(t *testing.T, host, cloudflared, plugins, policy string) {
 	origin, local := reservePort(t), reservePort(t)
 	for origin == local {
 		local = reservePort(t)
@@ -136,7 +141,7 @@ func hostPair(t *testing.T, host, cloudflared, plugins string, managed bool) {
 	a := object{"id": "laptop", "runtimes": object{"go": object{"dir": plugins}}}
 	b := object{"id": "office", "runtimes": a["runtimes"]}
 	var dial, listen object
-	if managed {
+	if policy != "builtin" {
 		certDir := t.TempDir()
 		cert, key := filepath.Join(certDir, "cert.pem"), filepath.Join(certDir, "key.pem")
 		conf := fixture(t, "openssl.cnf", "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=localhost\n[ext]\nbasicConstraints=critical,CA:TRUE\nsubjectAltName=DNS:localhost\n")
@@ -148,7 +153,25 @@ func hostPair(t *testing.T, host, cloudflared, plugins string, managed bool) {
 			cfg["tcpService"] = name
 			parent["inject"] = []string{name}
 			parent["isolate"].(object)[name] = "internal"
-			wire := row("wire", "go:link-tcp-"+role, object{"controlService": name, "autoStart": false, "ca": cert, "cert": cert, "key": key})
+			wireConfig := object{"controlService": name, "ca": cert, "cert": cert, "key": key}
+			if policy == "pin" {
+				wireConfig = object{"controlService": name}
+				if role == "listen" {
+					wireConfig["security"] = object{"mode": "tls", "clientAuth": "none", "cert": cert, "key": key}
+				} else {
+					pair, err := tls.LoadX509KeyPair(cert, key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					leaf, err := x509.ParseCertificate(pair.Certificate[0])
+					if err != nil {
+						t.Fatal(err)
+					}
+					wireConfig["security"] = object{"mode": "tls", "pin": object{"algorithm": "sha256-spki", "hex": fmt.Sprintf("%x", sha256.Sum256(leaf.RawSubjectPublicKeyInfo))}}
+					delete(cfg["profiles"].(object)["lab"].(object), "servername")
+				}
+			}
+			wire := row("wire", "go:link-tcp-"+role, wireConfig)
 			wire["isolate"] = object{name: "internal"}
 			return wire
 		}
@@ -160,7 +183,7 @@ func hostPair(t *testing.T, host, cloudflared, plugins string, managed bool) {
 		listen = row("laptop", "rutis-host/listen", object{"listener": "local"})
 	}
 	a["rows"] = []object{dial, aTunnel, row("consumer", "go:consumer", nil)}
-	b["rows"] = []object{listen, bTunnel, row("greeter", "go:greeter", nil)}
+	b["rows"] = []object{bTunnel, listen, row("greeter", "go:greeter", nil)}
 	start := func(config object, token string) (string, string) {
 		t.Helper()
 		dir := t.TempDir()
@@ -255,6 +278,22 @@ func hostPair(t *testing.T, host, cloudflared, plugins string, managed bool) {
 			t.Fatalf("old session survived unload: %s", traces())
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	if policy == "pin" {
+		pin := dial["config"].(object)["security"].(object)["pin"].(object)
+		original := pin["hex"]
+		pin["hex"] = strings.Repeat("00", 32)
+		reload(rows)
+		for deadline := time.Now().Add(10 * time.Second); !strings.Contains(traces(), "pin-mismatch"); {
+			if time.Now().After(deadline) {
+				t.Fatalf("wrong pin was not rejected: %s", traces())
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if _, err := call("consumer.greet", strconv.Quote("Rutis")); err == nil {
+			t.Fatal("incorrect pin admitted a session")
+		}
+		pin["hex"] = original
 	}
 	reload(rows)
 	checkCall()

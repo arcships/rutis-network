@@ -15,6 +15,12 @@ The plugins and examples pin rutis 0.23.0, session protocol 5 and plugin API 3. 
 
 Admitting a peer grants trust in the identity it registers. Complete admission before handoff and close a denied connection. The adapter keeps certificates and tokens. A random port selects an address. Rust's Channel carries opaque messages with boundaries. Greeted provides the identity after handshake. [Channel](https://github.com/arcships/rutis/blob/v0.23.0/crates/rutis-bridge/src/channel/mod.rs) · [Session and Greeted](https://github.com/arcships/rutis/blob/v0.23.0/crates/rutis-bridge/src/session/plugin/mod.rs)
 
+## Preparing service dependencies
+
+From a checkout, run `node scripts/prepare-link-config.mjs --check rutis.json` to identify a link row and the service name missing from its `inject`. For a manifest written with just the service fields, use `node scripts/prepare-link-config.mjs --expand source.json > rutis.json` and start or reload the host with the generated file. Keep both files in the same directory for relative paths. The tool preserves existing injections and isolation labels, including those in nested row groups. Providers can appear after consumers.
+
+For managed SSH, give the control and each signer an explicit shared string label in `isolate`, matching their provider rows. The expander adds a separate `go:link-ssh-signer` row per signer and removes its dependency from the transport. The main profile and its control can start while a standby signer is offline. Selecting that profile requires its isolated signer. When the signer arrives the selected profile connects, and removing a standby signer leaves the current session running.
+
 ## Go RCP
 
 Standalone Go rows call `credentialService.acquire(linkId)` for Noise material and optional `wssRootsPEM`, `grantId` and `onlineUntil`. The default grant is the row's `linkId`. A WSS listener can call `tlsService.certificate(linkId)` for `{cert, key}` PEM bytes. Use Kotlin `RcpRow.run` / `serve`, or pass an `RCPRow` to Swift `RCPLink.run` / `serve`, to manage one device with revision-checked withdrawal, close, cursor history and unload. Kotlin `Grant` accepts `wssSocketFactory` and `onlineUntilMillis`. Swift `RCPGrant` accepts DER `wssRoots` and `onlineUntil`. [Local controls and cursors](../../link/lifecycle/README.md)
@@ -92,7 +98,7 @@ To build from a checkout, run `go -C link/tcp build -o ../../plugins/go/link-tcp
 
 To release a plugin, push its next module tag (for example, `link/tcp/v0.1.1`) on a tested commit from `main`. Only that tag triggers packaging. The Ubuntu runner cross-compiles the tagged plugin for all five targets and publishes the archives and a single `SHA256SUMS` file together. TCP archives include a sample `rutis.json`. gRPC archives include the host plugin under `plugins/go/` and the standalone directory and relay command under `bin/`. WebRTC archives include the browser module and type declarations under `browser/`. [Release workflow](../../.github/workflows/release.yml)
 
-Configure the dialing host with the listener’s port, its trusted CA and a client identity. The default is one connection attempt.
+For a persistent Go connection, configure the listener’s port, trusted CA and client identity as below. With `reconnect: true`, this static row retries if the listener starts later, without a control service. A static Go dialer with the option omitted and the Node reference dialer each make one attempt. Managed Go dialers retry by default.
 
 ```json
 {
@@ -102,6 +108,7 @@ Configure the dialing host with the listener’s port, its trusted CA and a clie
     "name": "go:link-tcp-dial",
     "config": {
       "port": 7443,
+      "reconnect": true,
       "ca": "/path/to/peer-ca.pem",
       "cert": "/path/to/client.pem",
       "key": "/path/to/client.key"

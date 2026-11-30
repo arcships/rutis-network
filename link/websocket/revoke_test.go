@@ -22,7 +22,7 @@ func TestScopedBearerRevokeAndLostUpgrade(t *testing.T) {
 	l := &listener{life: r, path: "/", ctx: t.Context(), row: t.Context(), pingInterval: time.Second, sessions: tcp.Sessions{Open: func(context.Context, tcp.Far) (tcp.Near, error) {
 		entered <- struct{}{}
 		return tcp.Near{End: func(context.Context, tcp.CloseReason) error { return nil }}, nil
-	}}, provider: &bearerService{Redeem: func(_ context.Context, path, token string) (decision, error) {
+	}}, provider: &bearerIssuer{Redeem: func(_ context.Context, path, token string) (decision, error) {
 		if token != "invite" || path != "/" || !redemptions.CompareAndSwap(0, 1) {
 			return decision{}, errors.New("denied")
 		}
@@ -88,7 +88,7 @@ func TestDialResumesAfterReauthorizationAndTemporaryProviderFailure(t *testing.T
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
-	provider := &bearerService{Acquire: func(context.Context, string) (string, error) {
+	provider := &bearerClient{Acquire: func(context.Context, string) (string, error) {
 		if calls.Add(1) == 1 {
 			return "", errors.New("temporarily offline")
 		}

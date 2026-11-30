@@ -46,7 +46,7 @@ The default path is direct QUIC. For a relay, set B's `relay` to the relay's ful
 
 ## Control the instance
 
-The row starts when loaded. A listener that cannot bind its address fails to load with the bind error. Each dial makes one attempt. Call `start()` again after a disconnect. The listener keeps accepting new streams from its configured peer. Edit and reload the row to change an address or key.
+The row starts when loaded. A listener that cannot bind its address fails to load with the bind error. A dialer makes one attempt by default. Set `"reconnect": true` on the dial row to wait for a listener or relay reservation and redial after a disconnect. Stop or unload cancels backoff. For a one-shot row, call `start()` again after a disconnect. The listener keeps accepting new streams from its configured peer. Edit and reload the row to change an address or key.
 
 A management plugin injects `office-link` with the same `"isolate": {"office-link": "local"}` as the link row. Set this entry directly on the link row. rutis-host 0.23 passes the row's own isolation label to Go for a dynamically named service. A missing or misspelled entry fails the load before controls are published.
 

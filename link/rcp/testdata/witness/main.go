@@ -59,15 +59,22 @@ type config struct {
 }
 
 type issuerConfig struct {
-	Path   string `json:"path"`
-	LinkID string `json:"linkId"`
+	UnavailableAttempts int32  `json:"unavailableAttempts"`
+	Path                string `json:"path"`
+	LinkID              string `json:"linkId"`
 }
-type issuer struct{ config issuerConfig }
+type issuer struct {
+	config issuerConfig
+	calls  atomic.Int32
+}
 
 func (i *issuer) Acquire(linkID string) (rcp.Credentials, error) {
 	var c rcp.Credentials
 	if linkID != i.config.LinkID {
 		return c, errors.New("unknown link")
+	}
+	if i.calls.Add(1) <= i.config.UnavailableAttempts {
+		return c, rcp.ErrProviderUnavailable
 	}
 	b, err := os.ReadFile(i.config.Path)
 	if err != nil {
@@ -77,7 +84,10 @@ func (i *issuer) Acquire(linkID string) (rcp.Credentials, error) {
 	return c, err
 }
 
-var localIssuer = rutis.Define(rutis.Plugin[issuerConfig]{Name: "rcp-test-issuer", Apply: func(row *rutis.Ctx, c issuerConfig) error { row.Provide("device-issuer", &issuer{c}); return nil }})
+var localIssuer = rutis.Define(rutis.Plugin[issuerConfig]{Name: "rcp-test-issuer", Apply: func(row *rutis.Ctx, c issuerConfig) error {
+	row.Provide("device-issuer", &issuer{config: c})
+	return nil
+}})
 
 func main() {
 	rutis.Serve(caller, localIssuer, rutis.Define(rutis.Plugin[config]{Name: "rcp-witness", Apply: func(row *rutis.Ctx, c config) error { row.Provide(c.Service, &witness{id: c.Service}); return nil }}))

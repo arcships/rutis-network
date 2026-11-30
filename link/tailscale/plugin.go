@@ -96,6 +96,11 @@ func (c config) endpoint() (host string, port uint16, err error) {
 	if err != nil || c.Dial != "" && (p == 0 || !validPeer(host)) {
 		return "", 0, errors.New("invalid endpoint: use host:port for dial, or [tailnet-IP]:port for listen")
 	}
+	if c.Dial == "" && host != "" {
+		if ip, err := netip.ParseAddr(host); err != nil || ip.IsUnspecified() || ip.Zone() != "" {
+			return "", 0, errors.New("listen requires a local tailnet IP address")
+		}
+	}
 	return host, uint16(p), nil
 }
 
@@ -159,10 +164,6 @@ func NewPlugin(enroll EnrollmentProvider) *rutis.Definition {
 				workers.Go(func() { n.runTagged(ctx, sessions, cfg.Discover.Tag, port, nil) })
 				return nil
 			}
-			s, err := n.status(startup)
-			if err != nil {
-				return err
-			}
 			if cfg.Dial != "" {
 				workers.Go(func() {
 					n.dialLoop(ctx, ctx, sessions, host, func(attempt context.Context) (net.Conn, error) {
@@ -171,26 +172,76 @@ func NewPlugin(enroll EnrollmentProvider) *rutis.Definition {
 				})
 				return nil
 			}
-			ip := s.TailscaleIPs[0]
-			if host != "" {
-				ip, err = netip.ParseAddr(host)
-				if err != nil || !slices.Contains(s.TailscaleIPs, ip) {
-					return errors.New("listen address must belong to this Tailscale node")
+			serve := func(listener net.Listener) {
+				fmt.Fprintln(os.Stderr, "link/tailscale listening", listener.Addr())
+				if cfg.AllowTag != "" {
+					n.runTagged(ctx, sessions, cfg.AllowTag, port, listener)
+				} else {
+					n.accept(ctx, sessions, listener, cfg.AllowPeer)
 				}
 			}
-			listener, err := n.listen(startup, "tcp", netip.AddrPortFrom(ip, port).String())
+			state, err := n.status(startup)
 			if err != nil {
-				return fmt.Errorf("tailnet-listen: %w", err)
+				if cfg.TSNet != nil || errors.Is(err, errKeyExpired) {
+					return err
+				}
+				workers.Go(func() {
+					ips, err := n.waitForDaemon(ctx)
+					if err == nil {
+						var listener net.Listener
+						listener, err = n.bindListener(ctx, host, port, ips)
+						if err == nil {
+							serve(listener)
+							return
+						}
+					}
+					if ctx.Err() == nil {
+						fmt.Fprintln(os.Stderr, "link/tailscale:", err)
+					}
+				})
+				return nil
 			}
-			fmt.Fprintln(os.Stderr, "link/tailscale listening", listener.Addr())
-			if cfg.AllowTag != "" {
-				workers.Go(func() { n.runTagged(ctx, sessions, cfg.AllowTag, port, listener) })
-			} else {
-				workers.Go(func() { n.accept(ctx, sessions, listener, cfg.AllowPeer) })
+			listener, err := n.bindListener(ctx, host, port, state.TailscaleIPs)
+			if err != nil {
+				return err
 			}
+			workers.Go(func() { serve(listener) })
 			return nil
 		},
 	})
+}
+
+func (n *tailnet) waitForDaemon(ctx context.Context) ([]netip.Addr, error) {
+	for delay := 250 * time.Millisecond; ; delay = min(2*delay, 5*time.Second) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+		state, err := n.status(ctx)
+		if err == nil {
+			return state.TailscaleIPs, nil
+		}
+		if errors.Is(err, errKeyExpired) {
+			return nil, err
+		}
+	}
+}
+
+func (n *tailnet) bindListener(ctx context.Context, host string, port uint16, localIPs []netip.Addr) (net.Listener, error) {
+	ip := localIPs[0]
+	if host != "" {
+		explicit, err := netip.ParseAddr(host)
+		if err != nil || !slices.Contains(localIPs, explicit) {
+			return nil, errors.New("listen address must belong to this Tailscale node")
+		}
+		ip = explicit
+	}
+	listener, err := n.listen(ctx, "tcp", netip.AddrPortFrom(ip, port).String())
+	if err != nil {
+		return nil, fmt.Errorf("tailnet-listen: %w", err)
+	}
+	return listener, nil
 }
 
 func (n *tailnet) dialLoop(ctx, row context.Context, sessions tcp.Sessions, host string, dial func(context.Context) (net.Conn, error)) {

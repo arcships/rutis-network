@@ -377,3 +377,25 @@ test('host revocation cancels a pending pairing and a stale provider cannot moun
   await link.unload()
   assert.equal((await link.lifecycle.waitEvents()).ended, true)
 })
+
+test.each(['new', 'stopped', 'running'])('unload releases status observers for a %s link', async (phase) => {
+  const noop = async () => {}
+  const pending = Promise.withResolvers()
+  const link = createWebRtcLink({
+    sessions: { open: noop },
+    signaling: { acquire: () => pending.promise, receive: noop, publish: noop },
+    config: { pairId: 'desk', autoStart: false },
+  })
+  if (phase !== 'new') await link.start()
+  if (phase === 'stopped') await link.stop()
+  const cursor = link.status().cursor
+  const abort = new AbortController()
+  const cancelled = assert.rejects(link.waitForChange(cursor, abort.signal), /abort/i)
+  abort.abort()
+  await cancelled
+  const waiting = Promise.all([1, 2].map(() => assert.rejects(link.waitForChange(cursor), /unloaded/)))
+  await link.unload()
+  await waiting
+  await assert.rejects(link.waitForChange(link.status().cursor), /unloaded/)
+  pending.resolve(null)
+})

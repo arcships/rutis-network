@@ -28,7 +28,7 @@ flowchart LR
 
 例如，浏览结果中的 `description` 为 `{"id":"office","kind":"rutis.tcp","version":1,"params":{"host":"127.0.0.1","port":51827,"serverName":"office.example"}}`。TCP 使用 `params.port` 拨号，候选外层的 `port` 属于提供说明的 HTTP 服务。示例只接受 IP 字面量，回环目标只在回环网卡上接受。CA、证书和私钥由两端从本机配置读取。
 
-从仓库根目录构建两个 Go 插件，将可执行文件放入两端清单的 Go 运行时目录。示例使用 macOS 的 `lo0`，可在同一台机器上启动两个 rutis host，分别运行一份清单。将证书路径换为本机路径，服务端证书应含预期的 DNS 名。在两个独立的项目目录分别执行 `rutis-host run listener.json` 和 `rutis-host run dialer.json`。当前 TCP 监听器绑定回环地址。跨机器使用转发时，应由拥有转发入口的插件在就绪后公布对端可达的地址和端口。
+从仓库根目录构建两个 Go 插件，将可执行文件放入两端清单的 Go 运行时目录。示例使用 macOS 的 `lo0`，可在同一台机器上启动两个 rutis host，分别运行一份清单。将证书路径换为本机路径，服务端证书应含预期的 DNS 名。在两个独立的项目目录分别执行 `rutis-host run listener.json` 和 `rutis-host run dialer.json`。Go TCP 默认绑定回环地址。使用通配绑定时，在 `go:tcp-offer-source` 上设置 `advertiseHost`，填写对端能通过所选网卡访问的单播 IP。得到具体地址后才会公告，端口沿用实际绑定端口。跨机器使用转发时，应由拥有转发入口的插件在就绪后公布对端可达的地址和端口。
 
 ```sh
 mkdir -p plugins/go

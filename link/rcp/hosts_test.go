@@ -125,8 +125,26 @@ func TestHosts(t *testing.T) {
 		t.Cleanup(stop)
 		return stop
 	}
-	b := manifest("beta", row("to-desk-b", remote, ""))
+	betaRow := row("to-desk-b", remote, "")
+	betaGrant := betaRow["config"].(obj)["credentialFile"].(string)
+	if err := os.Rename(betaGrant, betaGrant+".pending"); err != nil {
+		t.Fatal(err)
+	}
+	b := manifest("beta", betaRow)
 	start(b)
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		log, _ := os.ReadFile(logs[b])
+		if bytes.Count(log, []byte("stage=close reason=credential-provider-unavailable")) >= 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("dialer did not retry missing grant: %s", log)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := os.Rename(betaGrant+".pending", betaGrant); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-relay.droppedOffer:
 	case <-time.After(10 * time.Second):
@@ -142,7 +160,7 @@ func TestHosts(t *testing.T) {
 	isolate := obj{"device-issuer": "private"}
 	aRow["inject"] = []string{"device-issuer"}
 	aRow["isolate"] = isolate
-	issuerRow := obj{"name": "go:rcp-test-issuer", "id": "issuer", "isolate": isolate, "config": obj{"path": path, "linkId": "to-desk-a"}}
+	issuerRow := obj{"name": "go:rcp-test-issuer", "id": "issuer", "isolate": isolate, "config": obj{"path": path, "linkId": "to-desk-a", "unavailableAttempts": 2}}
 	a := manifest("alpha", issuerRow, aRow)
 	stopA := start(a)
 	call := func(path, method, arg string, timeout time.Duration) ([]byte, error) {

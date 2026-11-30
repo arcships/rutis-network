@@ -440,12 +440,15 @@ export function createWebRtcLink({ sessions, signaling, config: initial }: LinkO
     lifecycle: history.control,
     async unload() {
       unloaded = true
+      changed.resolve()
       await api.stop()
       await history.end()
     },
     status: () => ({ ...state }),
     async waitForChange(cursor: string, signal?: AbortSignal) {
-      if (cursor === state.cursor) await (signal ? abortable(changed.promise, signal) : changed.promise)
+      if (!unloaded && cursor === state.cursor)
+        await (signal ? abortable(changed.promise, signal) : changed.promise)
+      if (unloaded) throw Error('unloaded')
       return api.status()
     },
     start: () =>

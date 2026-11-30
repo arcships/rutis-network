@@ -86,19 +86,34 @@ test(
     await b.call('a')
     await b.rootCall('rutis/loader.remove', ['from-a'])
     await assert.rejects(b.rootCall('witness.echo', ['offline']))
+    await writeFile(tokenFile, 'second-test-token\n', { mode: 0o600 })
     await b.rootCall('rutis/loader.create', [listener])
     await b.call('a')
     // The reference Rust dialer uses the same wire protocol as the Go listener.
     await a.rootCall('rutis/loader.remove', ['to-b'])
+    await writeFile(tokenFile, 'reference-test-token\n', { mode: 0o600 })
     const reference = await startHost(
       env,
       'reference',
       [{ id: 'peer', name: 'rutis-host/dial', config: { address } }, witness('reference')],
-      { env: { ...process.env, RUTIS_TOKEN_PEER: 'wss-test-pair-secret', RUTIS_CA: env.identity.ca } },
+      { env: { ...process.env, RUTIS_TOKEN_PEER: 'reference-test-token', RUTIS_CA: env.identity.ca } },
     )
     t.after(() => {
       if (!t.passed) t.diagnostic(reference.output())
     })
     await b.call('reference')
+    await reference.rootCall('rutis/loader.remove', ['peer'])
+    await exec('go', ['build', '-o', join(env.goDir, 'test-wss-credentials'), './testdata/bearer'], {
+      cwd: fileURLToPath(new URL('../', import.meta.url)),
+    })
+    const isolate = { tokens: 'local-provider' }
+    function provided(transport) {
+      const { tokenFile, ...config } = transport.config
+      return { ...transport, config: { ...config, credentialService: 'tokens' }, isolate, inject: ['tokens'] }
+    }
+    const provider = (role) => ({ ...row('tokens', 'go:test-wss-' + role, { address }), isolate })
+    await b.reload([provided(listener), provider('issuer')])
+    await a.reload([provided(dialer), provider('client'), witness('a')])
+    await b.call('a')
   },
 )

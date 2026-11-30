@@ -4,6 +4,8 @@
 
 `go:link-rcp` 每个配置行连接一台设备。两端可以分别拨入 WebSocket relay，也可以由客户端直接拨入宿主监听地址。Go 运行时为多行共用一个插件进程，每行独立管理连接、session、凭证回调和退避。进程随宿主启停。撤销在线设备时，卸载对应行并在签发端撤销授权。
 
+Go 拨号端会退避等待尚未挂载的 `credentialFile`。文件已存在但凭据无效时，按凭据拒绝处理。Go 凭据服务暂时不可用时可以直接返回 `rcp.ErrProviderUnavailable`。跨插件进程传递时，返回给 RPC 的最外层错误应携带 `credential-provider-unavailable` 错误码。
+
 ## 配置
 
 在本目录运行 `go build -o /path/to/project/plugins/go/link-rcp ./cmd/link-rcp`。宿主项目的 `rutis.json` 配置如下。

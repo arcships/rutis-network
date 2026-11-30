@@ -4,6 +4,8 @@
 
 两端都安装 `link-websocket`。B 运行 `go:link-websocket-listen`，A 运行 `go:link-websocket-dial`。两行各自将通过准入的 WebSocket 直接挂到本机的 `rutis/sessions`。连接建立后，两端都可以调用对方的服务。首版使用显式配置的入口。
 
+凭据服务按角色提供接口，拨号端只需 `acquire(address)`，监听端只需 `redeem(path, token)`。文件模式在每次拨号和每个新的 Upgrade 请求时重新读取 `tokenFile`。可在两端原子替换文件，读取失败或格式无效时拒绝新连接。已准入会话继续使用原授权。
+
 ## 配置两端
 
 1. 从仓库根目录构建，将二进制放入两端 `runtimes.go.dir` 指定的目录。

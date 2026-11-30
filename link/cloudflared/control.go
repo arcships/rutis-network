@@ -13,12 +13,18 @@ import (
 )
 
 type tcpState struct {
-	Role      string `json:"role"`
-	Desired   string `json:"desired"`
-	Phase     string `json:"phase"`
-	BoundPort int    `json:"boundPort"`
-	LastError string `json:"lastError"`
-	RetryAt   string `json:"retryAt"`
+	SecurityMode string `json:"securityMode"`
+	Role         string `json:"role"`
+	Desired      string `json:"desired"`
+	Phase        string `json:"phase"`
+	BoundPort    int    `json:"boundPort"`
+	LastError    string `json:"lastError"`
+	RetryAt      string `json:"retryAt"`
+}
+
+type tcpLease struct {
+	Claim   func(context.Context, string, string, map[string]any) error
+	Release func(context.Context, string) error
 }
 
 type tcpControl struct {
@@ -45,10 +51,11 @@ type snapshot struct {
 }
 
 type control struct {
-	life *lifecycle.Row
-	row  context.Context
-	cfg  config
-	tcp  *tcpControl
+	life  *lifecycle.Row
+	row   context.Context
+	cfg   config
+	tcp   *tcpControl
+	lease *tcpLease
 
 	commands sync.Mutex
 	cancel   context.CancelFunc
@@ -58,13 +65,14 @@ type control struct {
 
 	mu       sync.Mutex
 	state    snapshot
+	claimID  string
 	instance string
 	revision uint64
 	changed  chan struct{}
 }
 
 func newControl(row context.Context, cfg config, tcp *tcpControl) *control {
-	c := &control{row: row, cfg: cfg, tcp: tcp, instance: rand.Text(), changed: make(chan struct{})}
+	c := &control{row: row, cfg: cfg, tcp: tcp, claimID: rand.Text(), instance: rand.Text(), changed: make(chan struct{})}
 	c.update(func(s *snapshot) {
 		*s = snapshot{Role: cfg.Role, Desired: "stopped", Phase: "idle", Profile: cfg.Profile, Process: "stopped"}
 	})
@@ -117,7 +125,13 @@ func (c *control) stopTCP(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := c.tcp.Stop(ctx); err != nil {
+	var err error
+	if c.lease != nil {
+		err = c.lease.Release(ctx, c.claimID)
+	} else {
+		err = c.tcp.Stop(ctx)
+	}
+	if err != nil {
 		return errors.New("tcp-stop-failed")
 	}
 	c.ownsTCP = false

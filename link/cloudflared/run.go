@@ -99,17 +99,31 @@ func (c *control) startTCP(ctx context.Context, port int, p profile) error {
 	patch := map[string]any{"port": port}
 	if c.cfg.Role == "dial" {
 		role = "dial"
-		patch["host"], patch["servername"], patch["reconnect"] = "127.0.0.1", p.ServerName, true
+		patch["host"], patch["reconnect"] = "127.0.0.1", true
+		if state.SecurityMode == "" || state.SecurityMode == "mtls" {
+			if p.ServerName == "" {
+				return errors.New("origin servername required for mTLS")
+			}
+			patch["servername"] = p.ServerName
+		}
 	}
-	if state.Role != role || state.Desired != "stopped" {
-		return errors.New("tcp-instance-not-idle-or-wrong-role")
-	}
-	if err := c.tcp.Configure(ctx, patch); err != nil {
-		return errors.New("tcp-configure-failed")
-	}
-	c.ownsTCP = true // Start may have taken effect even if its reply is lost.
-	if err := c.tcp.Start(ctx); err != nil {
-		return errors.New("tcp-start-failed")
+	if c.lease != nil {
+		c.ownsTCP = true // Release with our instance ID is safe even if the claim reply is lost.
+		if err := c.lease.Claim(ctx, c.claimID, role, patch); err != nil {
+			return errors.New("tcp-claim-failed")
+		}
+	} else {
+		// Older TCP controls support explicitly stopped, dedicated rows.
+		if state.Role != role || state.Desired != "stopped" {
+			return errors.New("tcp-instance-not-idle-or-wrong-role")
+		}
+		if err := c.tcp.Configure(ctx, patch); err != nil {
+			return errors.New("tcp-configure-failed")
+		}
+		c.ownsTCP = true // Start may have taken effect even if its reply is lost.
+		if err := c.tcp.Start(ctx); err != nil {
+			return errors.New("tcp-start-failed")
+		}
 	}
 	if role == "listen" {
 		for {

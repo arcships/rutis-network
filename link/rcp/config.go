@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"runtime"
 	"time"
+
+	"github.com/arcships/rutis/go/rutis"
 )
 
 const (
@@ -35,7 +37,8 @@ type Credentials struct {
 }
 
 // ErrProviderUnavailable marks a temporary credential service failure. Providers
-// can wrap it with %w. Timeouts also retry; other errors reject the grant.
+// can wrap it with %w in-process. Across RPC, return the coded error directly.
+// Timeouts also retry; other errors reject the grant.
 const ErrProviderUnavailable failure = "credential-provider-unavailable"
 
 // Provider is called once per connection attempt. It may return a newly issued
@@ -61,6 +64,9 @@ func fileProvider(path string) Provider {
 	return func(context.Context, string) (Credentials, error) {
 		var c Credentials
 		f, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return c, ErrProviderUnavailable
+		}
 		if err != nil {
 			return c, credential
 		}
@@ -116,7 +122,8 @@ func (d *device) creds(ctx context.Context) (Credentials, error) {
 			return Credentials{}, ctx.Err()
 		}
 		var timeout net.Error
-		if errors.Is(err, ErrProviderUnavailable) || (errors.As(err, &timeout) && timeout.Timeout()) {
+		var remote *rutis.RemoteError
+		if (errors.As(err, &remote) && remote.Code == string(ErrProviderUnavailable)) || errors.Is(err, ErrProviderUnavailable) || (errors.As(err, &timeout) && timeout.Timeout()) {
 			return Credentials{}, ErrProviderUnavailable
 		}
 		return Credentials{}, credential
