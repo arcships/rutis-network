@@ -298,29 +298,11 @@ func AdmitTLS(ctx context.Context, conn net.Conn, identity *tls.Config) (*tls.Co
 // OpenAdmitted mounts a verified stream and checks its grant before every delivery.
 func OpenAdmitted(a *lifecycle.Attempt, row context.Context, conn net.Conn, service Sessions) (<-chan error, error) {
 	sessions := Sessions{Open: func(row context.Context, far Far) (Near, error) {
-		if err := a.Check(); err != nil {
-			return Near{}, err
-		}
-		send := far.Send
-		far.Send = func(b []byte) error {
-			if err := a.Check(); err != nil {
-				return err
-			}
-			return send(b)
-		}
 		near, err := service.Open(row, far)
-		if err != nil {
-			return near, err
+		if err == nil {
+			a.Attached()
 		}
-		a.Attached()
-		recv := near.Receive
-		near.Receive = func(ctx context.Context, b []byte) error {
-			if err := a.Check(); err != nil {
-				return err
-			}
-			return recv(ctx, b)
-		}
-		return near, nil
+		return near, err
 	}}
 	done, err := OpenManaged(a, row, conn, sessions)
 	if err != nil {

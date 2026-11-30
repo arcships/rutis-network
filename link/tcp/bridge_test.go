@@ -9,7 +9,10 @@ import (
 	"net"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
+
+	"github.com/arcships/rutis-network/link/lifecycle"
 )
 
 func TestFraming(t *testing.T) {
@@ -270,5 +273,60 @@ func TestStopDuringOpenEndsLateSession(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("late session did not finish")
+	}
+}
+
+func TestManagedBridgeChecksLeaseOnResume(t *testing.T) {
+	for _, direction := range []string{"send", "receive", "open"} {
+		t.Run(direction, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := lifecycle.New().Begin(t.Context())
+				defer a.Finish("closed")
+				if err := a.Authorize("node", time.Now().Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+				// The socket remains open until the transport processes cancellation.
+				transport := context.WithoutCancel(a)
+				local, peer := net.Pipe()
+				defer peer.Close()
+				if direction == "open" {
+					time.Sleep(time.Minute)
+				}
+				var far Far
+				done, err := OpenManaged(transport, t.Context(), local, Sessions{Open: func(_ context.Context, f Far) (Near, error) {
+					if direction == "open" {
+						t.Fatal("expired grant mounted")
+					}
+					far = f
+					return Near{
+						Receive: func(context.Context, []byte) error { t.Error("expired frame delivered"); return nil },
+						End:     func(context.Context, CloseReason) error { return nil },
+					}, nil
+				}})
+				if direction == "open" {
+					if !errors.Is(err, lifecycle.ErrExpired) {
+						t.Fatalf("open: %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Minute)
+				if direction == "send" {
+					go io.Copy(io.Discard, peer)
+					if err := far.Send([]byte("expired")); !errors.Is(err, lifecycle.ErrExpired) {
+						t.Fatalf("send: %v", err)
+					}
+				} else {
+					if err := writeFrame(peer, []byte("expired")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := <-done; !errors.Is(err, lifecycle.ErrExpired) {
+					t.Fatalf("ended: %v", err)
+				}
+			})
+		})
 	}
 }
