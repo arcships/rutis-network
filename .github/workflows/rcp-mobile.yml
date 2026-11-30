@@ -8,6 +8,7 @@ on:
       - '.go-version'
       - 'Makefile'
       - 'scripts/test-rcp-mobile.sh'
+      - 'scripts/test-rcp-host-matrix.sh'
       - 'scripts/in-go-module.sh'
       - '.github/workflows/rcp-mobile.yml'
   push:
@@ -22,8 +23,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   interop:
-    runs-on: macos-15
-    timeout-minutes: 25
+    runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -38,6 +39,11 @@ jobs:
           java-version: '17'
       - name: Kotlin, Swift and Go wire interoperability
         run: make integration-rcp-mobile
+      - name: Test real rutis 0.25 host RPCs over direct and relay RCP
+        run: make integration-rcp-host-matrix
+      - name: Compile the SDK adapter for iOS 17
+        working-directory: link/rcp/swift-host
+        run: swift build -c release --target RutisRCPHost --triple arm64-apple-ios17.0 --sdk "$(xcrun --sdk iphoneos --show-sdk-path)"
       - name: Compile for iOS
         working-directory: link/rcp/swift
         run: swift build -c release --target RutisRCP --triple arm64-apple-ios15.0 --sdk "$(xcrun --sdk iphoneos --show-sdk-path)"
@@ -50,6 +56,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Compile Android library and on-device vector test
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: arcships/rutis
+          ref: be6dc10ff2fb5130158d471e5ae9ac1740136fab
+          path: .sdk/rutis
+      - name: Compile Android library, host adapter and on-device vector test
         working-directory: link/rcp/kotlin
-        run: ./gradlew -Pandroid=true :android:assembleRelease :android:assembleDebugAndroidTest
+        run: ./gradlew -Pandroid=true -PrutisSdk="$GITHUB_WORKSPACE/.sdk/rutis" :android-host:assembleRelease :android:assembleRelease :android:assembleDebugAndroidTest

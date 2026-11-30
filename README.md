@@ -49,7 +49,7 @@ To work on the repository, run `make setup` at the root to install development d
 <details>
 <summary>Development checks</summary>
 
-From the repository root, use Git, Make, Go with toolchain selection enabled, and a supported Node.js version (`^22.18.0 || ^24.11.0 || >=26.0.0`). Run `make setup` after checkout or a lockfile change to install the pinned formatter and the TypeScript packages' development dependencies.
+From the repository root, use Git, Make, Go with toolchain selection enabled, and a supported Node.js version (`^22.18.0 || ^24.11.0 || >=26.0.0`). Run `make setup` after checkout or a lockfile change to install the pinned formatter, the TypeScript development dependencies and the host used by the RCP integration tests.
 
 | Command | What it runs |
 | --- | --- |

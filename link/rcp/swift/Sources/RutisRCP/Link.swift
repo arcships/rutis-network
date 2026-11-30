@@ -235,6 +235,30 @@ public enum RCPLink {
         } onCancel: { socket.abort() }
     }
 
+    /// Run a single attempt. RutisApp can own the retry schedule.
+    public static func connect(limits: RCPLimits = .standard, provider: @escaping @Sendable () async throws -> RCPGrant,
+                               row: RCPRow? = nil, open: @escaping Open) async throws {
+        let attempt: @Sendable () async throws -> Void = {
+            let grant: RCPGrant
+            do { grant = try await provider() }
+            catch let error as RCPError { throw error }
+            catch let error as URLError where error.code == .timedOut { throw RCPError.provider }
+            catch { try Task.checkCancellation(); throw RCPError.credential }
+            try grant.validate()
+            let socket = try AppleSocket(grant.address, roots:grant.wssRoots)
+            defer { socket.abort() }
+            try await withTaskCancellationHandler {
+                try await bounded(10_000, .transport, socket) { try await socket.upgrade() }
+            } onCancel: { socket.abort() }
+            try await serve(socket, grant: grant, limits: limits) { sender in
+                let receiver = try await open(sender)
+                await row?.attached()
+                return receiver
+            }
+        }
+        if let row { try await row.attempt(attempt) } else { try await attempt() }
+    }
+
     /// The task owns one device. Cancelling it unloads the link and stops retries.
     public static func run(limits: RCPLimits = .standard, provider: @escaping @Sendable () async throws -> RCPGrant,
                            onRetry: @Sendable (RCPError, Int) -> Void = { _, _ in }, row: RCPRow? = nil, open: @escaping Open) async throws {
@@ -243,24 +267,10 @@ public enum RCPLink {
             try Task.checkCancellation()
             let admitted = Admission()
             do {
-                let connect: @Sendable () async throws -> Void = {
-                let grant: RCPGrant
-                do { grant = try await provider() }
-                catch let error as RCPError { throw error }
-                catch let error as URLError where error.code == .timedOut { throw RCPError.provider }
-                catch { try Task.checkCancellation(); throw RCPError.credential }
-                try grant.validate()
-                let socket = try AppleSocket(grant.address, roots:grant.wssRoots)
-                defer { socket.abort() }
-                try await withTaskCancellationHandler {
-                    try await bounded(10_000, .transport, socket) { try await socket.upgrade() }
-                } onCancel: { socket.abort() }
-                try await serve(socket, grant: grant, limits: limits) { sender in
+                try await connect(limits: limits, provider: provider, row: row) { sender in
                     await admitted.mark()
-                    let result = try await open(sender); await row?.attached(); return result
+                    return try await open(sender)
                 }
-                }
-                if let row {try await row.attempt(connect)} else {try await connect()}
                 return
             } catch {
                 try Task.checkCancellation()

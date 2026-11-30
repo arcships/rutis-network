@@ -84,12 +84,14 @@ func TestHosts(t *testing.T) {
 		writeJSON(t, path, obj{"id": id, "runtimes": obj{"go": obj{"dir": bin}}, "rows": rows})
 		return path
 	}
+	logs := map[string]string{}
 	start := func(path string) func() {
 		run := exec.Command(host, "run", "--watch-config", path)
 		log, err := os.CreateTemp(dir, "host-log-")
 		if err != nil {
 			t.Fatal(err)
 		}
+		logs[path] = log.Name()
 		run.Stdout = log
 		run.Stderr = log
 		if err := run.Start(); err != nil {
@@ -196,17 +198,33 @@ func TestHosts(t *testing.T) {
 		}
 		t.Fatalf("duplicate dial: %v", err)
 	}
-	// rutis 0.23's FarSender does not advertise the link limit (#1411).
-	// Its 17 MiB result must end only this connection. Reconnect must recover
-	// the row while the second device continues serving calls.
-	for _, request := range []struct{ from, method string }{{a, "desk.blob"}, {desktop, "alpha.blob"}} {
-		out, err := call(request.from, request.method, "17825792", 45*time.Second)
-		if err == nil || !bytes.Contains(out, []byte("peer disconnected")) {
-			t.Fatalf("%s: expected the 0.23 frame-limit failure: %v %.300s", request.method, err, out)
+	// Every successful RCP pairing emits ready. A redial during a large call
+	// (or before the small follow-up) must not pass as an intact session.
+	readyCount := func(path string) int {
+		b, err := os.ReadFile(logs[path])
+		if err != nil {
+			t.Fatal(err)
 		}
-		echo(desktop, "beta")
-		echo(a, "desk")
-		echo(desktop, "alpha")
+		return bytes.Count(b, []byte("stage=ready reason=ok"))
+	}
+	before := map[string]int{a: readyCount(a), b: readyCount(b), desktop: readyCount(desktop)}
+	// Exercise both directions. A single CLI call per value also catches a lost
+	// in-flight request. Use a small call afterwards without polling for reconnect.
+	for _, request := range []struct{ from, peer string }{{a, "desk"}, {desktop, "alpha"}, {b, "desk"}, {desktop, "beta"}} {
+		out, err := call(request.from, request.peer+".blob", "17825792", 60*time.Second)
+		var got string
+		if err != nil || json.Unmarshal(out, &got) != nil || got != strings.Repeat("a", 17<<20) {
+			t.Fatalf("%s: 17 MiB result: %v (%d bytes): %.100s", request.peer, err, len(out), out)
+		}
+		out, err = call(request.from, request.peer+".echo", `"after-chunk"`, 5*time.Second)
+		if err != nil || json.Unmarshal(out, &got) != nil || got != request.peer+" after-chunk" {
+			t.Fatalf("follow-up on %s: %v %.200s", request.peer, err, out)
+		}
+	}
+	for path, n := range before {
+		if n == 0 || readyCount(path) != n {
+			t.Fatal("session changed during chunked transfer", path)
+		}
 	}
 	manifest("desk", relayRow)
 	deadline := time.Now().Add(6 * time.Second)

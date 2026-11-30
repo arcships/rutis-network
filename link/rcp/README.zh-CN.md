@@ -34,7 +34,7 @@
 
 直连时在宿主行设置 `"listen": "wss://0.0.0.0:7443/pair"`，用 `cert`、`key` 指定 TLS 证书和私钥文件。客户端凭证填写实际可达地址。本机测试可使用 `ws://127.0.0.1:7443/pair`。relay 模式下，签发端分别提供两个角色的完整拨号地址。中继应能承载 60 字节握手消息，以及配置上限加 33 字节的加密记录。
 
-`maxMessage` 默认 16 MiB，`heartbeatMs` 默认 10000。插件串行写 socket，等待上一个 session 接收完成才读下一条。rutis 0.23.0 的 Go 接口无法限制宿主 session 的独立发送队列，也无法把协商的单帧上限传给分块器。超限 RPC 会使当前连接以 `frame-too-large` 结束。宿主测试让双方分别返回 17 MiB，随后验证小调用恢复、另一台设备持续可用。[上游问题](https://github.com/arcships/rutis/issues/1411)
+`maxMessage` 默认 16 MiB，`heartbeatMs` 默认 10000。Go 连接层将协商出的明文消息上限传给 rutis 0.25 的 `sessions.open(far, {maxMessage})`。两端都声明 `chunked` 时，协议 5 自动拆分超限调用；传输总预算和重组由 session 管理。连接层串行写入，等待接收方处理后再交付下一条消息。出站帧在到达连接层之前，还会进入宿主 session 的发送队列，其 `outbound_limit` 默认无上限。Go 插件通过 `sessions.open` 只能设置单条消息上限。嵌入 rutis 的 Rust 宿主可以通过 `SessionOptions::outbound_limit` 设置队列预算。
 
 诊断字段为 link ID、方向、阶段和固定原因码，link ID 使用适合写日志的标识。传输错误、对端离线或重新配对、消息超限、relay 或凭证服务暂时不可用会触发退避重连，从 250 ms 开始倍增，最长 30 s。凭证拒绝或过期允许刷新一次。版本不符、帧格式错误、被替换、session 拒绝时结束该行的拨号任务，修正后重新加载该行。本地主动关闭 session 时即使最后的通知发送失败，也会停止重拨。配对成功后退避复位。
 
@@ -44,13 +44,39 @@
 
 Kotlin 为每台设备启动一个协程，调用 `runRcp(provider = { freshGrant() }) { sender -> receiverFor(sender) }`。Swift 为每台设备启动一个 Task，调用 `try await RCPLink.run(provider: { try await freshGrant() }) { sender in try await receiverFor(sender) }`。两个回调由应用提供。每次拨号前，凭证回调按上表返回最新授权。双方验证 READY 后，第二个回调取得 sender，返回 Kotlin 的 `Receiver` 或 Swift 的 `RCPReceiver`。等待逐条发送和接收可保持消息顺序并施加背压。接收器的结束回调取得关闭原因。主动关闭默认为 done。替换或拒绝会话时，给 `sender.close` 传入 Kotlin 的 `CloseReason.REPLACED`、`CloseReason.REJECTED`，或 Swift 的 `.replaced`、`.rejected`，对端会停止重拨。Kotlin 清理回调抛错时仍按原关闭原因决定是否重试。取消协程或 Task 可卸载连接，本地主动关闭 sender 也会停止重拨。可选的重试回调提供公开原因和退避毫秒数。
 
-直连填写 daemon 地址，中继填写对应角色的地址。除数字回环地址外均要求 WSS。应用已有 WebSocket 监听器时，可以将升级后的二进制 socket 传入 `serveRcp` 或 `RCPLink.serve`。适配器按需读取消息，缓存前检查帧长度和分片累计长度，关闭时中断正在等待的 I/O。收到并验证 READY 前的读取上限为 128 字节，之后为协商的消息上限加 33 字节。入站超限或 WebSocket 关闭码 1009 均报告 `frame-too-large`。这些 API 交付有边界的消息通道。挂载到移动 rutis 宿主并调用服务，还需[上游 SDK 公开接口 #1412](https://github.com/arcships/rutis/issues/1412)。
+直连填写 daemon 地址，中继填写对应角色的地址。除数字回环地址外均要求 WSS。应用已有 WebSocket 监听器时，可以将升级后的二进制 socket 传入 `serveRcp` 或 `RCPLink.serve`。适配器按需读取消息，缓存前检查帧长度和分片累计长度，关闭时中断正在等待的 I/O。收到并验证 READY 前的读取上限为 128 字节，之后为协商的消息上限加 33 字节。入站超限或 WebSocket 关闭码 1009 均报告 `frame-too-large`。这些 API 交付有边界的消息通道。
 
 在安装 JDK 17 和 Xcode 的 macOS 上，从仓库根目录运行 `make integration-rcp-mobile`。命令构建两端测试程序并校验 Go 共享向量，分别测试 Go↔Kotlin、Go↔Swift、Kotlin↔Swift 的直连和 relay。双方各发送一条不同的消息并核对确认回复。测试还覆盖两种移动 daemon、拒绝与重试、心跳失联、慢消费者、取消和消息大小边界。在 Kotlin 模块内运行 `./gradlew -Pandroid=true :android:connectedDebugAndroidTest` 可在连接的 Android 测试设备上运行向量。
 
+### 使用 rutis 0.25 挂载服务
+
+iOS 17+ / macOS 14+ 以本地 Swift 包引入 [RutisRCPHost](swift-host)，导入 `Rutis`、`RutisRCP` 和 `RutisRCPHost`。Android API 29+ 使用 Gradle 的 `:android-host` 模块（桌面 JVM 用 `:host`）、JDK 17 及 [rutis v0.25.0](https://github.com/arcships/rutis/tree/v0.25.0) 源码。从 Kotlin 项目构建时，将 `RUTIS_SDK` 设为该检出目录。两个适配器都会将协商出的明文消息上限交给 SDK。
+
+```swift
+let link = RCPHostLink(row: row) { try await freshGrant() }
+let app = try RutisApp(plugins: plugins, link: link, id: "phone")
+try await app.start()
+// 卸载时：
+await app.stop()
+```
+
+```kotlin
+val link = RcpHostLink(row = row) { freshGrant() }
+val app = RutisApp(plugins = plugins, link = link, id = "phone")
+app.start()
+// 卸载时：
+app.stop()
+```
+
+SDK 调度重连；适配器逐次获取凭据，验证对端 READY 后交付通道，停止时取消挂起的 RCP I/O。对于已接入的 socket，Kotlin 使用 `RcpHostLink.accepting { open -> row.serve(socket, grant, limits, open) }`，Swift 在 `RCPHostLink(attempt:)` 中调用 `RCPLink.serve`。独立连接库仍支持原有平台版本。
+
+在装有 Xcode、JDK 17、Node 和 Go 的 macOS 上运行 `make integration-rcp-host-matrix`。未指定 `RUTIS_SDK` 时会检出对应标签。Go↔Kotlin（JVM）和 Go↔Swift（macOS）各跑直连和本地中继。每端通过上限为 1 MiB 的通道发起 17 MiB 回显，校验完整返回值，在同一连接上查询远端执行次数，然后验证卸载。
+
+**0.25.0 已知缺陷。** Kotlin↔Swift 在直连和中继上都能进入已连接状态。0.25.0 的 `RutisApp` 声明接收 `services`，并等待对端声明 `events` 后才安装插件。两个移动应用相连时，双方的服务都未就绪。矩阵观察到两端已连接后，会将这两项 RPC 验收报告为跳过。运行 `RCP_REQUIRE_APP_PAIR=1 make integration-rcp-host-matrix` 可要求六项 RPC 全部成功。[Kotlin 安装条件](https://github.com/arcships/rutis/blob/v0.25.0/kotlin/rutis/rutis/src/shared/kotlin/arcships/rutis/internal/Runtime.kt#L476-L494) · [上游 #1468](https://github.com/arcships/rutis/issues/1468) · [Swift 安装条件](https://github.com/arcships/rutis/blob/v0.25.0/swift/rutis/Sources/Rutis/API/Runtime.swift#L663-L680)
+
 ## 验证
 
-在本目录运行 `go test -race ./...`，覆盖向量、准入、故障映射、顺序、上限、背压和刷新。在仓库根目录运行 `npm ci --prefix link/tcp/node` 和 `make integration-rcp`，使用三台真实宿主、两行设备、直连和本地 relay 验证双向调用与密文抓取。测试会生成所需凭证。
+在本目录运行 `go test -race ./...`，覆盖向量、准入、故障映射、顺序、上限、背压和刷新。在仓库根目录运行 `npm ci --prefix link/rcp/testdata/host` 和 `make integration-rcp`，使用三台真实宿主、两行设备、直连和本地 relay 验证双向调用与密文抓取。测试会生成所需凭证。
 
 在仓库根目录运行 `make integration-rcp-direct` 或 `make integration-rcp-relay` 可分别验收 Go 直连和 relay。CI 为两条路径分别显示结果。只跑一个场景时，在本目录运行 `go test -race -v -run '^TestGoFaultMatrix$/^relay$/^peer_offline$' .`。
 

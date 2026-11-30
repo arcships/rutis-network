@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/arcships/rutis-network/link/tcp"
 	"github.com/arcships/rutis/go/rutis"
 	"github.com/gorilla/websocket"
 )
@@ -22,7 +21,7 @@ type device struct {
 	serverCertificate CertificateProvider
 	cfg               config
 	provide           Provider
-	sessions          tcp.Sessions
+	sessions          sessionService
 }
 
 func (d *device) log(stage string, err error) {
@@ -371,7 +370,7 @@ func PluginWithTLS(provide Provider, serverCertificate CertificateProvider) *rut
 			}
 			p = fileProvider(cfg.CredentialFile)
 		}
-		var sessions tcp.Sessions
+		var sessions sessionService
 		if err = row.Use("rutis/sessions", &sessions); err != nil {
 			return err
 		}
