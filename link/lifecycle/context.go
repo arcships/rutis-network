@@ -17,12 +17,18 @@ func (a *Attempt) Value(key any) any {
 	return a.Context.Value(key)
 }
 func Check(ctx context.Context) error {
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
 	if a, ok := ctx.Value(attemptKey{}).(*Attempt); ok {
 		return a.Check()
 	}
 	return ctx.Err()
 }
 func Attached(ctx context.Context) error {
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
 	if a, ok := ctx.Value(attemptKey{}).(*Attempt); ok {
 		return a.Attached()
 	}
