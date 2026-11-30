@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"path/filepath"
 	"slices"
@@ -83,7 +84,7 @@ func start(t *testing.T, cfg config, svc sessions) *control {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &control{row: t.Context(), opts: opts, service: svc}
+	c := &control{row: t.Context(), opts: opts, service: svc, life: lifecycle.New()}
 	if err = c.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +197,23 @@ func roundTrip(t *testing.T, listener *control, cfg config, path string) {
 	}
 }
 
+func TestConfirmedAdmission(t *testing.T) {
+	key, serverID := identity(t)
+	client, allowed := identity(t)
+	listener := start(t, config{ConfirmAdmission: true, KeyFile: key, Listen: "/ip4/127.0.0.1/udp/0/quic-v1", AllowPeer: allowed.String()}, echoService())
+	addr := awaitPhase(t, listener, "listening").ListenAddrs[0] + "/p2p/" + serverID.String()
+	stranger, _ := identity(t)
+	noOpen := sessions{Open: func(context.Context, far) (near, error) {
+		t.Error("dialer opened before authorized admission")
+		return near{}, errors.New("unexpected open")
+	}}
+	denied := start(t, config{ConfirmAdmission: true, KeyFile: stranger, Dial: addr}, noOpen)
+	awaitPhase(t, denied, "failed")
+	legacy := start(t, config{KeyFile: client, Dial: addr}, noOpen)
+	awaitPhase(t, legacy, "failed")
+	roundTrip(t, listener, config{ConfirmAdmission: true, KeyFile: client, Dial: addr}, "direct")
+}
+
 func TestRejectsUnlistedPeerAndExtraStream(t *testing.T) {
 	key, serverID := identity(t)
 	h, err := p2p.New(p2p.NoListenAddrs)
@@ -279,4 +297,36 @@ func awaitRelay(t *testing.T, c *control, addr string, ready bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("waiting for relayReady=%t: %+v", ready, c.Status())
+}
+
+func TestRevokedPeerGetsNoSecondAck(t *testing.T) {
+	key, serverID := identity(t)
+	clientKey, clientID := identity(t)
+	server := start(t, config{ConfirmAdmission: true, KeyFile: key, Listen: "/ip4/127.0.0.1/udp/0/quic-v1", AllowPeer: clientID.String()}, echoService())
+	addr := awaitPhase(t, server, "listening").ListenAddrs[0] + "/p2p/" + serverID.String()
+	first := start(t, config{ConfirmAdmission: true, KeyFile: clientKey, Dial: addr}, echoService())
+	awaitPhase(t, first, "connected")
+	b, _ := server.life.Control().WaitEvents(t.Context(), lifecycle.Cursor{})
+	if _, err := server.life.Control().Revoke(t.Context(), b.Cursor.Instance, clientID.String(), b.Revision); err != nil {
+		t.Fatal(err)
+	}
+	awaitPhase(t, server, "listening")
+	first.Stop()
+	start(t, config{ConfirmAdmission: true, KeyFile: clientKey, Dial: addr}, sessions{Open: func(context.Context, far) (near, error) {
+		t.Error("revoked peer opened")
+		return near{}, errors.New("unexpected")
+	}})
+	next, err := server.life.Control().WaitEvents(t.Context(), b.Cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range next.Events {
+		if e.Stage == "ended" && e.Reason == "revoked" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal(next)
+	}
 }

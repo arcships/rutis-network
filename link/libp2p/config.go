@@ -14,29 +14,34 @@ import (
 )
 
 type config struct {
-	KeyFile        string `json:"keyFile"`
-	Dial           string `json:"dial,omitempty"`
-	Listen         string `json:"listen,omitempty"`
-	AllowPeer      string `json:"allowPeer,omitempty"`
-	Relay          string `json:"relay,omitempty"`
-	ControlService string `json:"controlService,omitempty"`
+	LifecycleService  string `json:"lifecycleService,omitempty"`
+	ConfirmAdmission  bool   `json:"confirmAdmission,omitempty"`
+	CredentialService string `json:"credentialService,omitempty"`
+	localKey          []byte
+	KeyFile           string `json:"keyFile"`
+	Dial              string `json:"dial,omitempty"`
+	Listen            string `json:"listen,omitempty"`
+	AllowPeer         string `json:"allowPeer,omitempty"`
+	Relay             string `json:"relay,omitempty"`
+	ControlService    string `json:"controlService,omitempty"`
 }
 
 func rowSchema() map[string]any {
 	variant := func(required []string, optional ...string) map[string]any {
-		fields := map[string]any{"controlService": map[string]any{"type": "string"}}
+		fields := map[string]any{"credentialService": map[string]any{"type": "string"}, "lifecycleService": map[string]any{"type": "string"}, "confirmAdmission": map[string]any{"type": "boolean"}, "controlService": map[string]any{"type": "string"}}
 		for _, name := range append(required, optional...) {
 			fields[name] = map[string]any{"type": "string"}
 		}
 		return map[string]any{"type": "object", "properties": fields, "required": required, "additionalProperties": false}
 	}
 	return map[string]any{"type": "object", "oneOf": []any{
-		variant([]string{"keyFile", "dial"}),
+		variant([]string{"credentialService", "dial"}), variant([]string{"credentialService", "listen", "allowPeer"}, "relay"), variant([]string{"keyFile", "dial"}),
 		variant([]string{"keyFile", "listen", "allowPeer"}, "relay"),
 	}}
 }
 
 type settings struct {
+	confirm     bool
 	key         crypto.PrivKey
 	dial        *peer.AddrInfo
 	listen      ma.Multiaddr
@@ -55,7 +60,7 @@ func addressedPeer(value string) (*peer.AddrInfo, error) {
 }
 
 func (c config) parse() (settings, error) {
-	var s settings
+	s := settings{confirm: c.ConfirmAdmission}
 	if (c.Dial == "") == (c.Listen == "") {
 		return s, errors.New("set exactly one of dial and listen")
 	}
@@ -86,7 +91,12 @@ func (c config) parse() (settings, error) {
 		_, err = s.dial.Addrs[0].ValueForProtocol(ma.P_CIRCUIT)
 		s.circuit = err == nil
 	}
-	data, err := os.ReadFile(c.KeyFile)
+	data := c.localKey
+	if c.CredentialService == "" {
+		data, err = os.ReadFile(c.KeyFile)
+	} else if c.KeyFile != "" {
+		return s, errors.New("choose one identity source")
+	}
 	if err != nil {
 		return s, fmt.Errorf("keyFile: %w", err)
 	}

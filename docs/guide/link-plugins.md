@@ -59,6 +59,10 @@ SSH profile 可配置 `signerService`，提供 `publicKey(profile)` 及 `sign(pr
 
 ## Go 版 libp2p
 
+独立行可用 `credentialService.identity()` 返回序列化的 libp2p 私钥，代替 `keyFile`。授权标识为通过安全传输验证的最终 Peer ID。撤销后关闭该流；以后使用同一 Peer ID 的 v2 流会在确认应答前被拒绝。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
+
+两端配置 `"confirmAdmission":true` 后使用 `/rutis/link/2`。监听端验证最终 Peer ID、取得槽位后才发送单字节 `01`。拨号端最多等待十秒，读到确认后才调用 `sessions.open`。原有行沿用 `/rutis/link/1`，开启确认的行在直连和中继上都只协商 v2。
+
 `go:link-libp2p` 使用 QUIC 直连或指定的 Circuit Relay v2，将一个通过 Peer ID 校验的对端挂为会话。需要 Go 1.26 和 rutis-host 0.23.0。[构建、配置和管理接口](../design/09-p2p-plugins.md)
 
 ## 安装 Go 插件
