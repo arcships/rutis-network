@@ -1,0 +1,249 @@
+package rcp
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Both sides install real services. Each initiates a 17 MiB echo and verifies the
+// exact result and invocation count before either host is allowed to unload.
+func TestRCPHostMatrix(t *testing.T) {
+	cp := os.Getenv("RCP_HOST_KOTLIN_CLASSPATH")
+	if cp == "" {
+		t.Skip("use make integration-rcp-host-matrix")
+	}
+	host := os.Getenv("RUTIS_HOST")
+	if host == "" {
+		t.Fatal("RUTIS_HOST missing")
+	}
+	bin := t.TempDir()
+	for name, src := range map[string]string{"link-rcp": "./cmd/link-rcp", "rcp-witness": "./testdata/witness"} {
+		if out, err := exec.Command("go", "build", "-o", filepath.Join(bin, name), src).CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v: %s", name, err, out)
+		}
+	}
+	for _, pair := range [][2]string{{"kotlin", "go"}, {"swift", "go"}, {"swift", "kotlin"}} {
+		for _, path := range []string{"direct", "relay"} {
+			t.Run(pair[0]+"-"+pair[1]+"/"+path, func(t *testing.T) {
+				runHostPair(t, cp, host, bin, pair, path)
+			})
+		}
+	}
+}
+
+func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp("/tmp", "rcp-sdk-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	client, daemon := credentials(t)
+	client.Binding, daemon.Binding = []byte("second-grant"), []byte("second-grant")
+	listen := ""
+	if path == "relay" {
+		relay := testRelay(t, daemon.PeerKey)
+		client.Address = relay.url + "/client?ticket=test-private-ticket"
+		daemon.Address = relay.url + "/daemon?ticket=test-private-ticket"
+	} else if pair[1] == "go" {
+		l, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		listen = "ws://" + l.Addr().String() + "/pair"
+		l.Close()
+		client.Address = listen
+	}
+	type proc struct {
+		done chan struct{}
+		err  error
+		log  string
+	}
+	var peers []*proc
+	start := func(cmd *exec.Cmd) *proc {
+		p := &proc{done: make(chan struct{})}
+		p.log = filepath.Join(dir, fmt.Sprintf("process-%d.log", len(peers)))
+		file, err := os.Create(p.log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		cmd.Stdout = file
+		cmd.Stderr = file
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go func() { p.err = cmd.Wait(); close(p.done) }()
+		peers = append(peers, p)
+		return p
+	}
+	defer func() {
+		cancel()
+		for _, p := range peers {
+			<-p.done
+			if t.Failed() {
+				b, _ := os.ReadFile(p.log)
+				t.Log(string(b))
+			}
+		}
+	}()
+	wait := func(ready func() bool) {
+		t.Helper()
+		for !ready() {
+			for _, p := range peers {
+				select {
+				case <-p.done:
+					t.Fatalf("peer exited early: %v", p.err)
+				default:
+				}
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(40 * time.Millisecond):
+			}
+		}
+	}
+	mobile := func(lang, other, mode string, c Credentials) *proc {
+		file := filepath.Join(dir, lang+".json")
+		writeJSON(t, file, struct {
+			mobileFixture
+			Peer string `json:"peer"`
+		}{mobileFixture{Credentials: c, Mode: mode, Ready: dir}, other})
+		var cmd *exec.Cmd
+		if lang == "kotlin" {
+			cmd = exec.CommandContext(ctx, "java", "-Xmx2g", "-cp", cp, "arcships.rcp.host.HostPeerKt")
+		} else {
+			cmd = exec.CommandContext(ctx, "swift", "test", "-c", "release", "--skip-build", "--filter", "InteropTests.testHostPeer")
+			cmd.Dir = "swift-host"
+		}
+		cmd.Env = append(os.Environ(), "RCP_FIXTURE="+file)
+		return start(cmd)
+	}
+	var mobilePeers []*proc
+	config := filepath.Join(dir, "rutis.json")
+	var goHost *exec.Cmd
+	if pair[1] == "go" {
+		grant := filepath.Join(dir, "daemon.json")
+		writeJSON(t, grant, daemon)
+		type obj = map[string]any
+		link := obj{"linkId": "go", "credentialFile": grant, "heartbeatMs": 10000}
+		if listen != "" {
+			link["listen"] = listen
+		}
+		writeJSON(t, config, obj{"id": "go", "runtimes": obj{"go": obj{"dir": bin}}, "rows": []obj{
+			{"id": "link", "name": "go:link-rcp", "config": link},
+			{"id": "probe", "name": "go:rcp-witness", "config": obj{"service": "go"}},
+			{"id": "caller", "name": "go:rcp-test-caller", "inject": []string{pair[0]}, "config": obj{"service": pair[0]}},
+		}})
+		goHost = exec.CommandContext(ctx, host, "run", "--watch-config", config)
+		start(goHost)
+		if listen != "" {
+			wait(func() bool {
+				c, err := net.DialTimeout("tcp", strings.TrimSuffix(strings.TrimPrefix(listen, "ws://"), "/pair"), 100*time.Millisecond)
+				if err == nil {
+					c.Close()
+				}
+				return err == nil
+			})
+		}
+	} else {
+		mode := "dial"
+		if path == "direct" {
+			mode = "listen"
+		}
+		mobilePeers = append(mobilePeers, mobile(pair[1], pair[0], mode, daemon))
+		if path == "direct" {
+			wait(func() bool {
+				b, _ := os.ReadFile(filepath.Join(dir, "address"))
+				client.Address = string(b)
+				return client.Address != ""
+			})
+		}
+	}
+	mobilePeers = append(mobilePeers, mobile(pair[0], pair[1], "dial", client))
+	stopMobile := func() {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "stop"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range mobilePeers {
+			select {
+			case <-p.done:
+				if p.err != nil {
+					t.Fatalf("SDK unload: %v", p.err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+	}
+	marked := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return err == nil
+	}
+	if pair[1] != "go" {
+		wait(func() bool { return marked("kotlin.connected") && marked("swift.connected") })
+		deadline := time.Now().Add(10 * time.Second)
+		wait(func() bool {
+			return marked("kotlin.installed") || marked("swift.installed") || time.Now().After(deadline)
+		})
+		if !marked("kotlin.installed") && !marked("swift.installed") {
+			stopMobile()
+			const reason = "both RutisApps connected, neither installed its plugin: rutis 0.25 apps offer services and both wait for an events offer (arcships/rutis#1468)"
+			if os.Getenv("RCP_REQUIRE_APP_PAIR") == "1" {
+				t.Fatal(reason)
+			}
+			t.Skip(reason)
+		}
+	}
+	wait(func() bool { return marked(pair[0] + ".done") })
+	if err := os.WriteFile(filepath.Join(dir, "turn"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if goHost != nil {
+		call := func(method string) ([]byte, error) {
+			return exec.CommandContext(ctx, host, "call", "--config", config, method).CombinedOutput()
+		}
+		wait(func() bool {
+			b, err := call("driver.ready")
+			return err == nil && strings.TrimSpace(string(b)) == "true"
+		})
+		b, err := call("driver.check")
+		if err != nil || strings.TrimSpace(string(b)) != "true" {
+			t.Fatalf("Go RPC: %v: %.500s", err, b)
+		}
+	}
+	wait(func() bool {
+		for _, lang := range pair {
+			if lang != "go" {
+				if _, err := os.Stat(filepath.Join(dir, lang+".done")); err != nil {
+					return false
+				}
+			}
+		}
+		return true
+	})
+	stopMobile()
+	if goHost != nil {
+		goHost.Process.Signal(os.Interrupt)
+		p := peers[0]
+		select {
+		case <-p.done:
+			if p.err != nil {
+				t.Fatal(p.err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+}

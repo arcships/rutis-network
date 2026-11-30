@@ -53,8 +53,8 @@ func mobileExchange(t *testing.T, mobile, server, path string) {
 	if server == "go" {
 		done := make(chan error, 1)
 		serverDone = done
-		d := device{cfg: config{MaxMessage: 4096, HeartbeatMs: 150}, sessions: tcp.Sessions{
-			Open: func(_ context.Context, far tcp.Far) (tcp.Near, error) {
+		d := device{cfg: config{MaxMessage: 4096, HeartbeatMs: 150}, sessions: sessionService{
+			Open: func(_ context.Context, far tcp.Far, _ sessionOptions) (tcp.Near, error) {
 				greeted, acknowledged := false, false
 				return tcp.Near{
 					Receive: func(_ context.Context, b []byte) error {

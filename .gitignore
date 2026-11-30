@@ -12,3 +12,7 @@ target/
 /link/rcp/kotlin/build/
 /link/rcp/swift/.build/
 /link/rcp/kotlin/android/build/
+/link/rcp/kotlin/host/build/
+/link/rcp/kotlin/android-host/build/
+/link/rcp/swift-host/.build/
+/link/rcp/swift-host/.swiftpm/

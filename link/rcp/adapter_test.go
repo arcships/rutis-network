@@ -45,7 +45,7 @@ func TestAdmissionAndRelayFailures(t *testing.T) {
 			client, daemon := credentials(t)
 			tc.mutate(&daemon)
 			result := make(chan error, 1)
-			d := device{cfg: config{MaxMessage: 1000, HeartbeatMs: 500}, sessions: tcp.Sessions{Open: func(context.Context, tcp.Far) (tcp.Near, error) {
+			d := device{cfg: config{MaxMessage: 1000, HeartbeatMs: 500}, sessions: sessionService{Open: func(context.Context, tcp.Far, sessionOptions) (tcp.Near, error) {
 				t.Error("opened before admission")
 				return tcp.Near{}, errors.New("unexpected")
 			}}}
@@ -147,7 +147,7 @@ func TestOrderedDeliveryBackpressureAndLimit(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ended := make(chan tcp.CloseReason, 1)
-	d := device{cfg: config{MaxMessage: 128, HeartbeatMs: 100}, sessions: tcp.Sessions{Open: func(context.Context, tcp.Far) (tcp.Near, error) {
+	d := device{cfg: config{MaxMessage: 128, HeartbeatMs: 100}, sessions: sessionService{Open: func(context.Context, tcp.Far, sessionOptions) (tcp.Near, error) {
 		return tcp.Near{Receive: func(ctx context.Context, b []byte) error {
 			frames <- b
 			select {
@@ -223,7 +223,10 @@ func TestSilentPeerAndRefusedClose(t *testing.T) {
 			client, daemon := credentials(t)
 			result := make(chan error, 1)
 			ended := make(chan tcp.CloseReason, 1)
-			sessions := tcp.Sessions{Open: func(context.Context, tcp.Far) (tcp.Near, error) {
+			sessions := sessionService{Open: func(_ context.Context, _ tcp.Far, opts sessionOptions) (tcp.Near, error) {
+				if opts.MaxMessage != 768 {
+					t.Errorf("sessions.open maxMessage = %d, want negotiated plaintext limit 768", opts.MaxMessage)
+				}
 				return tcp.Near{End: func(_ context.Context, r tcp.CloseReason) error { ended <- r; return nil }}, nil
 			}}
 			d := device{cfg: config{MaxMessage: 1024, HeartbeatMs: 100}, sessions: sessions}
@@ -241,7 +244,7 @@ func TestSilentPeerAndRefusedClose(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			ch, err := handshake(conn, client, 1024, 100*time.Millisecond)
+			ch, err := handshake(conn, client, 768, 100*time.Millisecond)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -330,7 +333,7 @@ func TestCloseWithFailedNotificationStopsSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions := tcp.Sessions{Open: func(_ context.Context, far tcp.Far) (tcp.Near, error) {
+	sessions := sessionService{Open: func(_ context.Context, far tcp.Far, _ sessionOptions) (tcp.Near, error) {
 		// The socket disappears immediately before the host unloads its session.
 		conn.Close()
 		far.Close(tcp.CloseReason{Kind: "done"})

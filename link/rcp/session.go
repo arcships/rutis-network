@@ -10,9 +10,17 @@ import (
 	"github.com/arcships/rutis-network/link/tcp"
 )
 
+type sessionOptions struct {
+	MaxMessage int `json:"maxMessage"`
+}
+
+type sessionService struct {
+	Open func(context.Context, tcp.Far, sessionOptions) (tcp.Near, error)
+}
+
 // serveSession owns the single reader. All application and heartbeat writes share one
 // writer. Waiting for near.Receive applies local backpressure before the next read.
-func serveSession(parent, row context.Context, ch *channel, sessions tcp.Sessions) error {
+func serveSession(parent, row context.Context, ch *channel, sessions sessionService) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	stopClose := context.AfterFunc(ctx, func() { ch.conn.Close() })
@@ -58,7 +66,7 @@ func serveSession(parent, row context.Context, ch *channel, sessions tcp.Session
 	if err := lifecycle.Check(ctx); err != nil {
 		return err
 	}
-	near, err := sessions.Open(row, far)
+	near, err := sessions.Open(row, far, sessionOptions{MaxMessage: ch.limit})
 	if err != nil {
 		return refused
 	}

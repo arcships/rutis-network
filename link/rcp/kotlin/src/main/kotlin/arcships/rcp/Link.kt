@@ -213,25 +213,35 @@ suspend fun RcpRow.run(limits: Limits = Limits(), provider: suspend () -> Grant,
 suspend fun RcpRow.serve(socket: BinarySocket, grant: Grant, limits: Limits=Limits(),open:suspend(Sender)->Receiver) {
     try { attempt { serveRcp(socket,grant,limits) { sender -> currentCoroutineContext().ensureActive(); val receiver=open(sender);attached();receiver } } } finally {socket.abort()}
 }
+/** Own one admitted connection until teardown. The caller schedules any next attempt. */
+suspend fun connectRcp(limits: Limits = Limits(), provider: suspend () -> Grant, row: RcpRow? = null,
+                       open: suspend (Sender) -> Receiver) {
+    val attempt: suspend () -> Unit = {
+        val grant = try { provider() }
+        catch (e: CancellationException) { throw e }
+        catch (e: RcpException) { throw e }
+        catch (_: java.net.SocketTimeoutException) { fail(Reason.PROVIDER) }
+        catch (_: Exception) { fail(Reason.CREDENTIAL) }
+        grant.validate()
+        dial(grant, limits) { sender ->
+            currentCoroutineContext().ensureActive()
+            open(sender).also { row?.attached() }
+        }
+    }
+    if (row == null) attempt() else row.attempt(attempt)
+}
+
 private suspend fun runManagedRcp(row:RcpRow?, limits:Limits,provider:suspend()->Grant,onRetry:(Reason,Long)->Unit,open:suspend(Sender)->Receiver){
     var backoff = 250L
     var refreshed = false
     while (true) {
         currentCoroutineContext().ensureActive()
         val reason = try {
-            val connect: suspend ()->Unit = {
-            val grant = try { provider() }
-            catch (e: CancellationException) { throw e }
-            catch (e: RcpException) { throw e }
-            catch (_: java.net.SocketTimeoutException) { fail(Reason.PROVIDER) }
-            catch (_: Exception) { fail(Reason.CREDENTIAL) }
-            grant.validate()
-            dial(grant, limits) { sender ->
+            connectRcp(limits, provider, row) { sender ->
                 backoff = 250L
                 refreshed = false
-                currentCoroutineContext().ensureActive(); val receiver=open(sender);row?.attached();receiver
+                open(sender)
             }
-            };if(row==null) connect() else row.attempt(connect)
             return
         } catch (e: CancellationException) { currentCoroutineContext().ensureActive(); Reason.TRANSPORT }
           catch (e: RcpException) { e.reason }

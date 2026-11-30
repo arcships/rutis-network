@@ -21,7 +21,7 @@ Standalone Go rows call `credentialService.acquire(linkId)` for Noise material a
 
 An embedded Go `Provider` can supply `Credentials.WSSRoots` for the carrier on each outgoing attempt. Register `rcp.PluginWithTLS(provider, serverCertificate)` to select a listener key pair from memory, by local link ID, on each full WSS handshake. The existing file-backed plugin remains available. Noise KK still authenticates the end devices on direct and relayed paths.
 
-Use RCP when both devices pin each other’s public keys and session traffic must stay encrypted across a forwarding relay. One row owns one device session. A WebSocket link handles ordinary WSS endpoints, and the gRPC link supports cloud registration and routing. Android apps can own a link in a Kotlin coroutine and iOS apps in a Swift task. Both expose the admitted message channel. [RCP configuration, credential refresh and failure behavior](../../link/rcp/README.md)
+Use RCP when both devices pin each other’s public keys and session traffic must stay encrypted across a forwarding relay. One row owns one device session. A WebSocket link handles ordinary WSS endpoints, and the gRPC link supports cloud registration and routing. Android apps can own a link in a Kotlin coroutine and iOS apps in a Swift task. On rutis 0.25, pass the admitted channel to `RutisApp` with Kotlin `RcpHostLink` or Swift `RCPHostLink` to host services. [RCP configuration, credential refresh and failure behavior](../../link/rcp/README.md)
 
 ## Go WebSocket
 

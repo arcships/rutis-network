@@ -57,7 +57,7 @@ func checkGoFault(t *testing.T, path, fault string, want []failure) {
 	opens := 0
 	var reply string
 	cfg := config{LinkID: "matrix-client", MaxMessage: 1024, HeartbeatMs: 1000}
-	d := device{cfg: cfg, provide: provide, sessions: tcp.Sessions{Open: func(_ context.Context, far tcp.Far) (tcp.Near, error) {
+	d := device{cfg: cfg, provide: provide, sessions: sessionService{Open: func(_ context.Context, far tcp.Far, _ sessionOptions) (tcp.Near, error) {
 		opens++
 		if attempts != len(want) || want[len(want)-1] != done {
 			t.Error("session opened before admission recovered")
@@ -108,7 +108,7 @@ func matrixGrants(t *testing.T, ctx context.Context, path, fault string) func(at
 	client.Binding = []byte("second-grant")
 	daemon.Binding = client.Binding
 	cfg := config{LinkID: "matrix-peer", MaxMessage: 1024, HeartbeatMs: 1000}
-	peer := device{cfg: cfg, sessions: tcp.Sessions{Open: func(_ context.Context, far tcp.Far) (tcp.Near, error) {
+	peer := device{cfg: cfg, sessions: sessionService{Open: func(_ context.Context, far tcp.Far, _ sessionOptions) (tcp.Near, error) {
 		return tcp.Near{
 			Receive: func(_ context.Context, b []byte) error { return far.Send(append([]byte("echo "), b...)) },
 			End:     func(context.Context, tcp.CloseReason) error { return nil },
