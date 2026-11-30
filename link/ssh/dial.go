@@ -214,7 +214,7 @@ func (c *control) open(run context.Context, e endpoint) (done <-chan error, err 
 	done, err = tcp.OpenAdmitted(inner, c.row, &sessionStream{Conn: conn, transport: raw}, c.sessions)
 	if err != nil {
 		inner.Finish(errorCode(err))
-        return nil,err
+		return nil, err
 	}
 	c.update(func(s *snapshot) { s.Phase, s.LastError = "connected", "" })
 	return done, nil
