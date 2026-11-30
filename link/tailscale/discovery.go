@@ -2,6 +2,7 @@ package tailscale
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis-network/link/tcp"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
@@ -68,12 +70,17 @@ func (n *tailnet) watchChanges(ctx context.Context, changes chan<- struct{}) {
 }
 
 type incomingPeer struct {
-	id   tailcfg.StableNodeID
-	conn net.Conn
+	attempt *lifecycle.Attempt
+	id      tailcfg.StableNodeID
+	conn    net.Conn
 }
 
 func (n *tailnet) acceptTagged(ctx context.Context, listener net.Listener, tag string, incoming chan<- incomingPeer) {
 	defer close(incoming)
+	life := n.life
+	if life == nil {
+		life = lifecycle.New()
+	}
 	for ctx.Err() == nil {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -82,34 +89,50 @@ func (n *tailnet) acceptTagged(ctx context.Context, listener net.Listener, tag s
 			}
 			return
 		}
-		check, cancel := context.WithTimeout(ctx, 5*time.Second)
+		a := life.Begin(ctx)
+		check, cancel := context.WithTimeout(a, 5*time.Second)
 		addr := conn.RemoteAddr()
 		peer, err := n.identify(check, addr)
+		if err == nil {
+			err = lifecycle.Check(check)
+		}
 		cancel()
-		if err != nil || !slices.Contains(peer.Tags, tag) {
+		if err == nil && !slices.Contains(peer.Tags, tag) {
+			err = errors.New("peer-not-allowed")
+		}
+		if err == nil {
+			err = a.Authorize(string(peer.StableID), peer.KeyExpiry)
+		}
+		if err != nil {
+			a.Finish("peer-not-allowed")
 			conn.Close()
 			fmt.Fprintln(os.Stderr, "link/tailscale listen: peer-not-allowed", addr)
 			continue
 		}
 		select {
-		case incoming <- incomingPeer{peer.StableID, &verifiedConn{conn, peer}}:
-		case <-ctx.Done():
+		case incoming <- incomingPeer{a, peer.StableID, &verifiedConn{conn, peer}}:
+		case <-a.Done():
 			conn.Close()
-			return
+			a.Complete(context.Cause(a))
 		}
 	}
+}
+
+func (p *incomingPeer) discard() {
+	p.conn.Close()
+	p.attempt.Finish("closed")
 }
 
 type peerRun struct {
 	addresses []netip.Addr
 	cancel    context.CancelFunc
 	// Keep only the newest admitted connection while the previous session ends.
-	pending net.Conn
+	pending *incomingPeer
 }
 
 func (r *peerRun) discardPending() {
 	if r.pending != nil {
-		r.pending.Close()
+		r.pending.discard()
 		r.pending = nil
 	}
 }
@@ -139,17 +162,25 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 		}
 		background.Wait()
 	}()
-	start := func(id tailcfg.StableNodeID, ips []netip.Addr, conn net.Conn) {
-		peerCtx, stop := context.WithCancel(ctx)
+	start := func(id tailcfg.StableNodeID, ips []netip.Addr, peer *incomingPeer) {
+		parent := ctx
+		if peer != nil {
+			parent = peer.attempt
+		}
+		peerCtx, stop := context.WithCancel(parent)
 		active[id] = &peerRun{addresses: ips, cancel: stop}
 		background.Go(func() {
 			defer stop()
-			if conn == nil {
+			if peer == nil {
 				n.dialLoop(peerCtx, row, sessions, string(id), func(attempt context.Context) (net.Conn, error) {
 					return n.dialPeer(attempt, id, ips, port, tag)
 				})
-			} else if err := n.peerSession(peerCtx, row, sessions, conn, string(id)); err != nil && peerCtx.Err() == nil {
-				fmt.Fprintln(os.Stderr, "link/tailscale session:", err)
+			} else {
+				err := n.carry(peerCtx, row, sessions, peer.conn, string(id))
+				peer.attempt.Complete(err)
+				if err != nil && peerCtx.Err() == nil {
+					fmt.Fprintln(os.Stderr, "link/tailscale session:", err)
+				}
 			}
 			select {
 			case finished <- id:
@@ -206,17 +237,17 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 				return
 			}
 			ips, ok := allowed[peer.id]
-			if !ok {
-				peer.conn.Close()
+			if !ok || peer.attempt.Check() != nil {
+				peer.discard()
 				continue
 			}
 			if previous := active[peer.id]; previous != nil {
 				previous.cancel()
 				previous.discardPending()
-				previous.pending = peer.conn
+				previous.pending = &peer
 				continue
 			}
-			start(peer.id, ips, peer.conn)
+			start(peer.id, ips, &peer)
 		}
 	}
 }

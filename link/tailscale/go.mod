@@ -3,7 +3,8 @@ module github.com/arcships/rutis-network/link/tailscale
 go 1.27.4
 
 require (
-	github.com/arcships/rutis-network/link/tcp v0.1.0
+	github.com/arcships/rutis-network/link/lifecycle v0.0.0-20261130001334-9cf417d2e4d2
+	github.com/arcships/rutis-network/link/tcp v0.1.2-0.20261130003513-89d513049133
 	github.com/arcships/rutis/go/rutis v0.23.0
 	tailscale.com v1.106.1
 )
@@ -15,7 +16,6 @@ require (
 	github.com/akutz/memconn v0.1.0 // indirect
 	github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e // indirect
 	github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be // indirect
-	github.com/arcships/rutis-network/link/lifecycle v0.0.0-20261130001334-9cf417d2e4d2
 	github.com/aws/aws-sdk-go-v2 v1.47.3 // indirect
 	github.com/aws/aws-sdk-go-v2/config v1.33.9 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.20.9 // indirect
