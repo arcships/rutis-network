@@ -247,7 +247,8 @@ func TestMagicDNSFallsBackAfterAddressTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	got, err := n.dial(ctx, leaf.DNSName, defaultPort)
-	if err != nil || got != conn || !slices.Equal(attempts, []string{ips[0].String(), ips[1].String()}) {
+	verified, ok := got.(*verifiedConn)
+	if err != nil || !ok || verified.Conn != conn || verified.node.StableID != leaf.ID || !slices.Equal(attempts, []string{ips[0].String(), ips[1].String()}) {
 		t.Fatalf("attempts=%v, conn=%v, err=%v", attempts, got, err)
 	}
 }

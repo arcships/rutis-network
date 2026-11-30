@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"net"
 	"net/netip"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"tailscale.com/client/local"
+	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
@@ -24,20 +26,47 @@ var errKeyExpired = errors.New("node-key-expired")
 var systemAPI = new(local.Client)
 
 type tailnet struct {
+	tagged bool
+	life   *lifecycle.Row
 	api    *local.Client
 	dialIP func(context.Context, string, uint16) (net.Conn, error)
 	listen func(context.Context, string, string) (net.Listener, error)
 	close  func() error
 }
 
-func openNetwork(ctx context.Context, opts *embeddedNode) (*tailnet, error) {
+// EnrollmentProvider supplies a tsnet enrollment key and optional state store
+// for one row startup. The state directory identifies the deployment instance.
+type EnrollmentProvider func(ctx context.Context, hostname, stateDir string) (string, ipn.StateStore, error)
+
+func embeddedServer(ctx context.Context, opts *embeddedNode, enroll EnrollmentProvider) (*tsnet.Server, error) {
+	server := &tsnet.Server{Dir: opts.StateDir, Hostname: opts.Hostname}
+	if enroll != nil {
+		key, store, err := enroll(ctx, opts.Hostname, opts.StateDir)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil || key == "" {
+			return nil, errors.New("tsnet enrollment credentials unavailable")
+		}
+		server.AuthKey, server.Store = key, store
+	}
+	return server, nil
+}
+
+func openNetwork(ctx context.Context, opts *embeddedNode, enroll EnrollmentProvider) (*tailnet, error) {
 	if opts == nil {
 		var lc net.ListenConfig
 		return &tailnet{api: systemAPI, dialIP: systemAPI.DialTCP, listen: lc.Listen}, nil
 	}
-	server := &tsnet.Server{Dir: opts.StateDir, Hostname: opts.Hostname}
+	server, err := embeddedServer(ctx, opts, enroll)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := server.Up(ctx); err != nil {
 		server.Close()
+		if enroll != nil {
+			return nil, errors.New("tsnet-start failed")
+		}
 		return nil, fmt.Errorf("tsnet-start: %w", err)
 	}
 	api, err := server.LocalClient()
@@ -146,15 +175,22 @@ func (n *tailnet) dialPeer(ctx context.Context, id tailcfg.StableNodeID, ips []n
 	return nil, errors.Join(failures...)
 }
 
+type verifiedConn struct {
+	net.Conn
+	node *tailcfg.Node
+}
+
 // Check the selected address on both sides of the dial. Reassignment or tag
 // revocation while connecting must be observed before the stream is mounted.
 func (n *tailnet) dialVerified(ctx context.Context, id tailcfg.StableNodeID, ip netip.Addr, port uint16, tag string) (net.Conn, error) {
 	addr := net.TCPAddrFromAddrPort(netip.AddrPortFrom(ip, port))
+	var verified *tailcfg.Node
 	check := func() error {
 		p, err := n.identify(ctx, addr)
 		if err != nil {
 			return err
 		}
+		verified = p
 		if p.StableID != id || tag != "" && !slices.Contains(p.Tags, tag) {
 			return errors.New("peer-not-allowed")
 		}
@@ -171,7 +207,7 @@ func (n *tailnet) dialVerified(ctx context.Context, id tailcfg.StableNodeID, ip 
 		conn.Close()
 		return nil, err
 	}
-	return conn, nil
+	return &verifiedConn{conn, verified}, nil
 }
 
 func (n *tailnet) identify(ctx context.Context, remote net.Addr) (*tailcfg.Node, error) {
@@ -197,20 +233,20 @@ func (n *tailnet) identify(ctx context.Context, remote net.Addr) (*tailcfg.Node,
 	return w.Node, nil
 }
 
-func (n *tailnet) admit(ctx context.Context, addr net.Addr, allowed string) error {
+func (n *tailnet) admit(ctx context.Context, addr net.Addr, allowed string) (*tailcfg.Node, error) {
 	peer, err := n.identify(ctx, addr)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s, err := n.status(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	node, _ := findPeer(s, allowed)
 	if node == nil || node.Expired || node.ID != peer.StableID {
-		return errors.New("peer-not-allowed")
+		return nil, errors.New("peer-not-allowed")
 	}
-	return nil
+	return peer, nil
 }
 
 func (n *tailnet) path(ctx context.Context, target string) string {
