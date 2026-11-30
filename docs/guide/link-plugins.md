@@ -201,6 +201,10 @@ let view = ctx.plugin(Session::new(admitted_channel));
 
 ## 设备插件连接 Go 云服务内的插件
 
+可在服务端认证的独立 TLS 入口调用 `RegisterBearer(server, verifier)`。校验器返回公开授权 ID 和在线期限；凭据通过认证后才发送响应头。客户端可用 `credentialService.acquire(address)` 获取 scoped bearer，并用 `caFile` 验证服务端。`Endpoint.BindManaged(row, name)` 提供服务端本地控制；明文 h2c 按句柄关闭。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
+
+匿名 h2c 使用 `server, endpoint := grpclink.NewPlainServer()`；将端点绑定到对应行，在独立端口启动该 server。它只注册 `Tunnel`。客户端配置 `{"address":"127.0.0.1:7443","plaintext":true}`。所有可达客户端都可占用槽并访问宿主向该会话导出的服务。拨号方等到准入响应头才挂接。明文行拒绝云目录配置和 TLS 凭据。
+
 设备插件调用云端插件的 `jobs.submitJob`。云端插件把任务交给同一进程里的调度器，再通过同一条 gRPC 流回调设备插件，报告排队进度。云服务使用同一端口提供普通 gRPC 健康检查。单独卸载云端插件时，rutis 服务撤下，调度器和健康检查继续工作。[云应用和内嵌插件](../../link/grpc/example/cloud/main.go) · [设备插件](../../link/grpc/example/device/main.go)
 
 接入已有 Go 服务时，在启动应用自己的 gRPC server 前调用 `grpclink.Register(server, clientDNSName)`。配置双向 TLS，把 gRPC 收发消息上限都设为 `grpclink.MaxWireSize`。云端插件在 `Inject` 声明 `rutis/sessions`，在 `Apply` 中调用 `endpoint.Bind(row)`。监听端口和证书由云服务管理。每个已绑定的 endpoint 同时接纳一台设备，设备证书须经受信 CA 签发并匹配配置的名称。设备可以挂载 `go:link-grpc` 行，也可以在插件里调用 `MountClient`，通过返回对象在本地执行 `Start`、`Stop` 和 `Status`。
