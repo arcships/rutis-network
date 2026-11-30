@@ -17,6 +17,7 @@ import (
 )
 
 type snapshot struct {
+	EndpointAuth    string   `json:"endpointAuth,omitempty"`
 	Cursor          string   `json:"cursor"`
 	Desired         string   `json:"desired"`
 	Phase           string   `json:"phase"`
@@ -91,6 +92,10 @@ func (c *control) run(ctx context.Context, e endpoint) {
 	backoff := initial
 	for ctx.Err() == nil {
 		done, err := c.open(ctx, e)
+		if errors.Is(err, tcp.ErrEnrollmentComplete) {
+			c.update(func(s *snapshot) { s.Phase = "enrolled"; s.LastError = ""; s.RetryAt = "" })
+			return
+		}
 		if err == nil {
 			connected := time.Now()
 			err = <-done

@@ -2,7 +2,6 @@ package linkssh
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
@@ -138,21 +137,23 @@ func (c *control) open(run context.Context, e endpoint) (done <-chan error, err 
 		if err != nil {
 			a.Complete(err)
 		} else {
-			if c.role == dialRole {
-				a.Attached()
-			} else {
-				a.Forwarding()
-			}
+			a.Forwarding()
 			done = a.Join(done)
 		}
 	}()
 	ctx, cancel := context.WithTimeout(run, 10*time.Second)
 	defer cancel()
-	c.update(func(s *snapshot) { s.Phase, s.RetryAt = "dialing", "" })
 	p := c.profiles[e.Profile]
-	var identity *tls.Config
+	c.update(func(s *snapshot) {
+		s.Phase, s.RetryAt = "dialing", ""
+		s.EndpointAuth = ""
+		if p.Inner != nil && p.Inner.Security != nil && (p.Inner.Security.Mode == "plain" || p.Inner.Security.VerifyServer == "none") {
+			s.EndpointAuth = "none"
+		}
+	})
+	var admission *tcp.StreamAdmission
 	if c.role != tunnelRole {
-		identity, err = tcp.LoadTLSCredentials(p.CA, p.Cert, p.Key)
+		admission, err = p.innerPolicy().Prepare(c.role == dialRole)
 		if err != nil {
 			return nil, err
 		}
@@ -187,28 +188,47 @@ func (c *control) open(run context.Context, e endpoint) (done <-chan error, err 
 		if !stop() {
 			return nil, ctx.Err()
 		}
-		return c.serveReverse(run, client, ln, identity, e.LocalTarget), nil
+		return c.serveReverse(run, client, ln, admission, e.LocalTarget), nil
 	}
-	conn, err := dialStream(ctx, client, e, identity)
+	stream, err := dialStream(ctx, client, e)
 	if err != nil {
 		return nil, err
 	}
-	if !stop() {
-		return nil, ctx.Err()
+	inner := c.beginStream(run)
+	deadline, _ := ctx.Deadline()
+	handshake, finishHandshake := context.WithDeadline(inner, deadline)
+	serverName := e.ServerName
+	if serverName == "" {
+		host, _, _ := net.SplitHostPort(e.TargetAddress)
+		serverName, _, _ = strings.Cut(host, "%")
 	}
-	done, err = tcp.OpenManaged(run, c.row, &sessionStream{Conn: conn, transport: raw}, c.sessions)
-	if err == nil {
-		c.update(func(s *snapshot) { s.Phase, s.LastError = "connected", "" })
+	conn, err := admission.Admit(handshake, inner, stream, serverName)
+	finishHandshake()
+	if err == nil && !stop() {
+		err = ctx.Err()
 	}
-	return done, err
+	if err != nil {
+		inner.Finish(errorCode(err))
+		return nil, err
+	}
+	done, err = tcp.OpenAdmitted(inner, c.row, &sessionStream{Conn: conn, transport: raw}, c.sessions)
+	if err != nil {
+		inner.Finish(errorCode(err))
+        return nil,err
+	}
+	c.update(func(s *snapshot) { s.Phase, s.LastError = "connected", "" })
+	return done, nil
 }
 
-func dialStream(ctx context.Context, client *ssh.Client, e endpoint, identity *tls.Config) (net.Conn, error) {
-	identity.ServerName = e.ServerName
-	if identity.ServerName == "" {
-		host, _, _ := net.SplitHostPort(e.TargetAddress)
-		identity.ServerName, _, _ = strings.Cut(host, "%")
+func (c *control) beginStream(ctx context.Context) *lifecycle.Attempt {
+	life := c.life
+	if life == nil {
+		life = lifecycle.New()
 	}
+	return life.Begin(ctx)
+}
+
+func dialStream(ctx context.Context, client *ssh.Client, e endpoint) (net.Conn, error) {
 	stream, err := client.DialContext(ctx, "tcp", e.TargetAddress)
 	if err != nil {
 		var reject *ssh.OpenChannelError
@@ -222,11 +242,7 @@ func dialStream(ctx context.Context, client *ssh.Client, e endpoint, identity *t
 		}
 		return nil, err
 	}
-	secure := tls.Client(stream, identity)
-	if err := secure.HandshakeContext(ctx); err != nil {
-		return nil, err
-	}
-	return secure, nil
+	return stream, nil
 }
 
 func errorCode(err error) string {
@@ -246,7 +262,7 @@ func errorCode(err error) string {
 
 func retryDelay(code string, backoff time.Duration) time.Duration {
 	switch code {
-	case "revoked", "ssh-host-key-rejected", "ssh-forward-denied", "incompatible-ssh", "incompatible-tls":
+	case "admission-denied", "admission-malformed", "incompatible-admission", "pin-mismatch", "online-expired", "revoked", "ssh-host-key-rejected", "ssh-forward-denied", "incompatible-ssh", "incompatible-tls":
 		return 0
 	case "invalid-credentials", "ssh-handshake-failed", "certificate-rejected":
 		return 30 * time.Second

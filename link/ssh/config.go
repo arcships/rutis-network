@@ -25,7 +25,8 @@ const (
 
 // Credentials are selected by name. Only the deployment supplies local file paths.
 type profile struct {
-	SignerService string `json:"signerService,omitempty"`
+	Inner         *tcp.StreamPolicy `json:"inner,omitempty"`
+	SignerService string            `json:"signerService,omitempty"`
 	signer        func(context.Context) (ssh.Signer, error)
 	User          string `json:"user"`
 	HostKeySHA256 string `json:"hostKeySHA256,omitempty"`
@@ -115,6 +116,12 @@ func (e endpoint) validate(r role, profiles map[string]profile) error {
 	return nil
 }
 
+func (p profile) innerPolicy() tcp.StreamPolicy {
+	if p.Inner != nil {
+		return *p.Inner
+	}
+	return tcp.StreamPolicy{CA: p.CA, Cert: p.Cert, Key: p.Key}
+}
 func (cfg config) validate(r role) error {
 	if len(cfg.Profiles) == 0 {
 		return errors.New("declare at least one SSH credential profile")
@@ -126,11 +133,16 @@ func (cfg config) validate(r role) error {
 		if name == "" || p.User == "" || !p.validTrust() {
 			return errors.New("a credential profile requires user and exactly one of knownHosts or a valid hostKeySHA256")
 		}
-		if r == tunnelRole && (p.CA != "" || p.Cert != "" || p.Key != "") {
+		if p.Inner != nil && (p.CA != "" || p.Cert != "" || p.Key != "") {
+			return errors.New("select one inner stream policy")
+		}
+		if r == tunnelRole && (p.Inner != nil || p.CA != "" || p.Cert != "" || p.Key != "") {
 			return errors.New("configure mTLS on the tunnel target")
 		}
-		if r != tunnelRole && (p.CA == "" || p.Cert == "" || p.Key == "") {
-			return errors.New("a rutis SSH link requires ca, cert and key for mTLS")
+		if r != tunnelRole {
+			if err := p.innerPolicy().Validate(r == dialRole); err != nil {
+				return err
+			}
 		}
 	}
 	if cfg.ControlService == "" && (!cfg.ready(r) || cfg.AutoStart != nil && !*cfg.AutoStart) {
@@ -194,11 +206,14 @@ func schema(r role) map[string]any {
 	required := []string{"user"}
 	credentialFields := map[string]any{"signerService": text, "user": text, "knownHosts": text, "hostKeySHA256": text, "identityFile": text}
 	if r != tunnelRole {
-		required = append(required, "ca", "cert", "key")
+		credentialFields["inner"] = tcp.StreamPolicySchema(r == dialRole)
 		credentialFields["ca"], credentialFields["cert"], credentialFields["key"] = text, text, text
 	}
 	credentials := map[string]any{
 		"type": "object", "additionalProperties": false, "required": required, "properties": credentialFields, "oneOf": []map[string]any{{"required": []string{"knownHosts"}}, {"required": []string{"hostKeySHA256"}}},
+	}
+	if r != tunnelRole {
+		credentials["anyOf"] = []map[string]any{{"required": []string{"ca", "cert", "key"}, "properties": map[string]any{"inner": false}}, {"required": []string{"inner"}, "properties": map[string]any{"ca": false, "cert": false, "key": false}}}
 	}
 	fields := map[string]any{
 		"profiles":         map[string]any{"type": "object", "minProperties": 1, "additionalProperties": credentials},

@@ -2,11 +2,8 @@ package linkssh
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/tls"
 	"errors"
 	"fmt"
-	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"net"
 	"os"
@@ -21,7 +18,7 @@ import (
 // Accept behind a slow peer would stall forwarded channels on the shared client.
 const maxReverseStreams = 64
 
-func (c *control) serveReverse(parent context.Context, client *ssh.Client, ln net.Listener, identity *tls.Config, target string) <-chan error {
+func (c *control) serveReverse(parent context.Context, client *ssh.Client, ln net.Listener, admission *tcp.StreamAdmission, target string) <-chan error {
 	bound := ln.Addr().String()
 	c.update(func(s *snapshot) {
 		s.Phase, s.BoundAddress, s.LastError, s.LastClientError = "listening", bound, "", ""
@@ -65,7 +62,7 @@ func (c *control) serveReverse(parent context.Context, client *ssh.Client, ln ne
 					defer clients.Done()
 					defer func() { <-slots }()
 					defer conn.Close()
-					err := c.serveStream(ctx, conn, identity, target)
+					err := c.serveStream(ctx, conn, admission, target)
 					if err != nil && ctx.Err() == nil {
 						c.update(func(s *snapshot) { s.LastClientError = errorCode(err) })
 					}
@@ -79,46 +76,34 @@ func (c *control) serveReverse(parent context.Context, client *ssh.Client, ln ne
 	return done
 }
 
-func (c *control) serveStream(ctx context.Context, stream net.Conn, identity *tls.Config, target string) (result error) {
-	var a *lifecycle.Attempt
-	if c.life != nil {
-		a = c.life.Begin(ctx)
-		defer func() { a.Complete(result) }()
-		ctx = a
-	}
+func (c *control) serveStream(ctx context.Context, stream net.Conn, admission *tcp.StreamAdmission, target string) (result error) {
+	a := c.beginStream(ctx)
+	defer func() { a.Finish(errorCode(result)) }()
+	ctx = a
 	if c.role == listenRole {
-		secure, err := tcp.AdmitTLS(ctx, stream, identity)
+		conn, err := admission.Admit(ctx, a, stream, "")
+		if errors.Is(err, tcp.ErrEnrollmentComplete) {
+			a.Finish("enrolled")
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		if a != nil {
-			sum := sha256.Sum256(secure.ConnectionState().PeerCertificates[0].RawSubjectPublicKeyInfo)
-			if err := a.Authorize(fmt.Sprintf("spki:%x", sum), time.Time{}); err != nil {
-				return err
-			}
-		}
-		done, err := tcp.OpenManaged(ctx, c.row, &sessionStream{Conn: secure, transport: stream}, c.sessions)
+		done, err := tcp.OpenAdmitted(a, c.row, &sessionStream{Conn: conn, transport: stream}, c.sessions)
 		if err != nil {
 			return err
-		}
-		if a != nil {
-			a.Attached()
 		}
 		defer c.trackStream()()
 		return <-done
 	}
-	if a != nil {
-		if err := a.Authorize("", time.Time{}); err != nil {
-			return err
-		}
+	if err := a.Authorize("", time.Time{}); err != nil {
+		return err
 	}
 	local, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", target)
 	if err != nil {
 		return err
 	}
-	if a != nil {
-		a.Forwarding()
-	}
+	a.Forwarding()
 	defer local.Close()
 	stop := context.AfterFunc(ctx, func() { local.Close(); stream.Close() })
 	defer stop()
