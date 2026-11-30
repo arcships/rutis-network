@@ -37,6 +37,14 @@ func (d *device) log(stage string, err error) {
 	log.Printf("rcp link=%s direction=%s stage=%s reason=%s", d.cfg.LinkID, direction, stage, reason)
 }
 
+func finishAttempt(a *lifecycle.Attempt, err error) {
+	if err == nil {
+		a.Finish("closed")
+		return
+	}
+	a.Finish(string(safeReason(err)))
+}
+
 func safeReason(err error) failure {
 	var f failure
 	if errors.As(err, &f) {
@@ -143,7 +151,7 @@ func dialWithRoots(ctx context.Context, address string, roots *x509.CertPool) (*
 
 func (d *device) runDial(ctx, row context.Context) error {
 	var previous string
-	return d.retryDial(ctx, func() (bool, error) {
+	return d.retryDial(ctx, func() (opened bool, result error) {
 		if err := d.life.WaitAllowed(ctx, previous); err != nil {
 			return false, err
 		}
@@ -152,7 +160,7 @@ func (d *device) runDial(ctx, row context.Context) error {
 			life = lifecycle.New()
 		}
 		a := life.Begin(ctx)
-		defer a.Finish("closed")
+		defer func() { finishAttempt(a, result) }()
 		c, err := d.creds(a)
 		if err != nil {
 			return false, err
@@ -172,7 +180,6 @@ func (d *device) runDial(ctx, row context.Context) error {
 		if cause := context.Cause(a); cause != nil {
 			err = cause
 		}
-		a.Complete(err)
 		return ok, err
 	})
 }
@@ -265,21 +272,30 @@ func (d *device) listen(row *rutis.Ctx) error {
 			life = lifecycle.New()
 		}
 		a := life.Begin(row)
-		defer a.Finish("closed")
+		var result error
+		defer func() { finishAttempt(a, result) }()
 		c, err := d.creds(a)
+		result = err
 		if errors.Is(err, ErrProviderUnavailable) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		if err != nil || c.Role != "daemon" || d.authorize(a, c) != nil {
+		if result == nil {
+			if c.Role != "daemon" {
+				result = credential
+			} else {
+				result = d.authorize(a, c)
+			}
+		}
+		if result != nil {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		conn, err := upgrader.Upgrade(w, r, nil)
+		result = err
 		if err == nil {
-			_, err = d.connected(a, row, conn, c)
-			a.Complete(err)
-			d.log("close", err)
+			_, result = d.connected(a, row, conn, c)
+			d.log("close", result)
 		}
 	})
 	row.Go(func(ctx context.Context) error {

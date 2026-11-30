@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis-network/link/tcp"
 	"github.com/gorilla/websocket"
 )
@@ -119,8 +120,23 @@ func TestCredentialRefreshAndCancellation(t *testing.T) {
 	d.provide = func(context.Context, string) (Credentials, error) {
 		return Credentials{}, errors.New("private-provider-detail")
 	}
+	d.life = lifecycle.New()
+	snap, _ := d.life.Control().WaitEvents(t.Context(), lifecycle.Cursor{})
 	if err := d.runDial(t.Context(), t.Context()); err != credential {
 		t.Fatal("expected terminal rejection", err)
+	}
+	events, _ := d.life.Control().WaitEvents(t.Context(), snap.Cursor)
+	var ends int
+	for _, e := range events.Events {
+		if e.Stage == "ended" {
+			ends++
+			if e.Reason != string(credential) {
+				t.Fatal(e)
+			}
+		}
+	}
+	if ends != 2 {
+		t.Fatal(events)
 	}
 }
 
