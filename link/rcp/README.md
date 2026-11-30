@@ -6,6 +6,10 @@
 
 A Go dialer waits with backoff for a missing `credentialFile`. An existing invalid grant follows the credential rejection policy. A Go credential service can return `rcp.ErrProviderUnavailable` directly for a temporary outage. Across plugin processes, the RPC error must carry the code `credential-provider-unavailable` on the returned error itself.
 
+## Release downloads
+
+Choose the Go plugin archive for the host OS and CPU. The separate mobile archive contains the local Swift packages in `swift/` and `swift-host/`, the Kotlin Gradle project in `kotlin/`, and the compiled transport and host libraries in `prebuilt/jvm/` (JAR) and `prebuilt/android/` (AAR). The Gradle project declares the dependencies required by the binaries. Verify the download against the release’s `SHA256SUMS`. See “Android and iOS” below for SDK and platform requirements.
+
 ## Configure a host
 
 Build `go build -o /path/to/project/plugins/go/link-rcp ./cmd/link-rcp` from this directory. Register the Go runtime directory and one row in the project's `rutis.json`.

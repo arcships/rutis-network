@@ -3,7 +3,7 @@ module github.com/arcships/rutis-network/group/peer
 go 1.26.0
 
 require (
-	github.com/arcships/rutis-network/discovery/mdns v0.0.0-20261127065303-34b862c5fa94
+	github.com/arcships/rutis-network/discovery/mdns v0.1.2
 	github.com/arcships/rutis/go/rutis v0.23.0
 )
 

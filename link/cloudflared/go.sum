@@ -1,3 +1,5 @@
+github.com/arcships/rutis-network/link/lifecycle v0.1.0 h1:njwMo0VqxxqD93gImzczjb0rn9pLKWAkw+LIROt+VPs=
+github.com/arcships/rutis-network/link/lifecycle v0.1.0/go.mod h1:rdW9Pc9EtXgNwunp3oc/8VpCjxybv7gDBzBqIvxpZnM=
 github.com/arcships/rutis/go/rutis v0.23.0 h1:K9m6tbHbrHowIR3GIU8s/sP7UClJf0cAviZtlqX+wxw=
 github.com/arcships/rutis/go/rutis v0.23.0/go.mod h1:JLxW7fPIlGfD7O0VeBXIQd+Mdya5ZYprMhBIAUSQ258=
 github.com/gorilla/websocket v1.5.3 h1:saDtZ6Pbx/0u+bgYQ3q96pZgCzfhKXGPqt7kZ72aNNg=
