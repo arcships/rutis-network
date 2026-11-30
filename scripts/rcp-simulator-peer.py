@@ -74,8 +74,9 @@ def kotlin(fixture):
         # Keep the grant in the test app's sandbox and out of instrument arguments.
         call(["shell", "-T", "run-as", package, "tee", cache + "/fixture.json"], input=fixture.read_bytes())
         if not listen:
-            port = "tcp:" + str(urlsplit(config["address"]).port)
-            call(["reverse", "--no-rebind", port, port])
+            requested = "tcp:" + str(urlsplit(config["address"]).port)
+            call(["reverse", "--no-rebind", requested, requested])
+            port = requested
         with tempfile.TemporaryFile() as output:
             proc = subprocess.Popen(adb + [
                 "shell", "am", "instrument", "-w", "-e", "case", case, "-e", "class",

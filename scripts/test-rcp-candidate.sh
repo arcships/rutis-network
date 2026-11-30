@@ -46,6 +46,8 @@ swift test -c release --package-path "$RCP_SWIFT_HOST" --filter LinkTests
 matrix() {
     sh scripts/in-go-module.sh link/rcp go test -mod=readonly -race -count=1 -v -run '^TestRCPHostMatrix$' .
 }
+# The first matrix must run on the desktop even in a simulator-configured shell.
+unset RCP_SIMULATOR_PEER
 matrix
 adb -s "$RCP_ANDROID_SERIAL" install -r "$kotlin/android-host/build/outputs/apk/androidTest/debug/android-host-debug-androidTest.apk"
 (cd "$RCP_SWIFT_HOST" && xcodebuild -scheme RutisRCPHost -configuration Release \
