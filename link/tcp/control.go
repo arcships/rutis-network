@@ -33,6 +33,7 @@ type control struct {
 }
 
 type snapshot struct {
+	AdmissionMode string   `json:"admissionMode,omitempty"`
 	SecurityMode  string   `json:"securityMode"`
 	Protection    string   `json:"protection,omitempty"`
 	PeerAuth      string   `json:"peerAuth,omitempty"`
@@ -97,14 +98,17 @@ func (c *control) phase(name string) {
 	})
 }
 
-func (s snapshot) clone() snapshot {
+func (s snapshot) clone(cfg config) snapshot {
+	if cfg.Admission != nil {
+		s.AdmissionMode = cfg.Admission.Mode
+	}
 	if s.Phase == "connected" || s.Connections > 0 {
 		switch s.SecurityMode {
 		case "plain":
 			s.Protection, s.PeerAuth = "none", "none"
 		case "tls":
 			s.Protection, s.PeerAuth = "tls", "none"
-			if s.Role == "dial" {
+			if s.Role == "dial" && cfg.Security != nil && cfg.Security.Pin != nil {
 				s.PeerAuth = "server-pin"
 			}
 		case "mtls":
@@ -121,7 +125,7 @@ func (s snapshot) clone() snapshot {
 func (c *control) snapshot() snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.state.clone()
+	return c.state.clone(c.config)
 }
 
 func (c *control) Status() (snapshot, error) {
@@ -139,7 +143,7 @@ func (c *control) WaitForChange(ctx context.Context, cursor string) (snapshot, e
 	current, changed := c.state, c.changed
 	c.mu.Unlock()
 	if cursor != current.Cursor {
-		return current.clone(), nil
+		return current.clone(c.config), nil
 	}
 	select {
 	case <-ctx.Done():

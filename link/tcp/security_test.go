@@ -29,7 +29,7 @@ func TestSharedPinVectorsAndCertificateUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for algorithm, name := range map[string]string{"sha256-spki": "sha256SpkiHex", "dim-ed25519-sha256-160": "dimSha256First20Hex"} {
-		p := securityPolicy{Mode: "tls", Pin: &serverPin{Algorithm: algorithm, Hex: vectors.Pins[name]}}
+		p := SecurityPolicy{Mode: "tls", Pin: &ServerPin{Algorithm: algorithm, Hex: vectors.Pins[name]}}
 		cfg, err := p.tlsConfig(true)
 		if err != nil {
 			t.Fatal(err)

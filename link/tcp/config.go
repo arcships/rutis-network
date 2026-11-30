@@ -16,8 +16,8 @@ import (
 type config struct {
 	CredentialService string           `json:"credentialService,omitempty"`
 	LifecycleService  string           `json:"lifecycleService,omitempty"`
-	Admission         *admissionConfig `json:"admission,omitempty"`
-	Security          *securityPolicy  `json:"security"`
+	Admission         *AdmissionPolicy `json:"admission,omitempty"`
+	Security          *SecurityPolicy  `json:"security"`
 	BindHost          string           `json:"bindHost"`
 	CA                string           `json:"ca"`
 	Cert              string           `json:"cert"`
@@ -39,7 +39,7 @@ func (c config) validateSecurity(dial bool) error {
 		if !dial && c.Admission.Mode == "open" && c.Admission.GrantDir != "" && c.Security != nil {
 			return errors.New("enrolled OPEN requires mTLS")
 		}
-		if c.plain() {
+		if c.plain() || c.Security != nil && c.Security.VerifyServer == "none" {
 			return errors.New("acknowledged admission requires authenticated TLS")
 		}
 		if err := c.Admission.validate(dial); err != nil {

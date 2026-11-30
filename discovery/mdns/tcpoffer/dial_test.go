@@ -32,3 +32,41 @@ func TestOnlyDialUniqueLocallyAdmittedOffer(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoveryMatchesConfiguredTransport(t *testing.T) {
+	src := source{cfg: sourceConfig{ID: "office", ServerName: "office.example"}}
+	now := time.Now()
+	allowed := []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
+	for _, mode := range []string{"plain", "mtls", "", "tls"} {
+		status := tcpStatus{Role: "listen", Phase: "listening", LocalAddress: "192.0.2.2:443", SecurityMode: mode}
+		snap, err := src.describe(status, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode == "tls" {
+			if len(snap.Offers) != 0 {
+				t.Fatal("advertised unsupported TLS")
+			}
+			continue
+		}
+		if len(snap.Offers) != 1 {
+			t.Fatal(snap)
+		}
+		candidates := []mdns.Candidate{{Description: &snap.Offers[0], ExpiresAt: now.Add(time.Minute).Format(time.RFC3339Nano)}}
+		for _, local := range []string{"plain", "mtls"} {
+			cfg := dialConfig{ID: "office", SecurityMode: local}
+			if local == "mtls" {
+				cfg.ServerName = "office.example"
+			}
+			_, ok := cfg.target(candidates, allowed, now)
+			if ok != ((mode == "plain") == (local == "plain")) {
+				t.Fatalf("advertised %s to %s: %v", mode, local, ok)
+			}
+		}
+		status.AdmissionMode = "open"
+		snap, err = src.describe(status, nil)
+		if err != nil || len(snap.Offers) != 0 {
+			t.Fatal(snap, err)
+		}
+	}
+}

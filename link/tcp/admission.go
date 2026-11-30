@@ -39,7 +39,7 @@ var malformed = errors.New("admission-malformed")
 var incompatible = errors.New("incompatible-admission")
 var enrolled = errors.New("enrollment-complete")
 
-type admissionConfig struct {
+type AdmissionPolicy struct {
 	Mode           string `json:"mode"`
 	Audience       string `json:"audience,omitempty"`
 	GrantDir       string `json:"grantDir,omitempty"`
@@ -50,7 +50,7 @@ type admissionConfig struct {
 	CertificateOut string `json:"certificateOut,omitempty"`
 }
 
-func (p admissionConfig) validate(dial bool) error {
+func (p AdmissionPolicy) validate(dial bool) error {
 	switch p.Mode {
 	case "open", "invite", "enroll":
 	default:
@@ -139,11 +139,11 @@ type diskGrant struct {
 	OnlineUntil time.Time `json:"onlineUntil,omitempty"`
 }
 
-func (p admissionConfig) grant(proof []byte) (diskGrant, string, error) {
+func (p AdmissionPolicy) grant(proof []byte) (diskGrant, string, error) {
 	sum := sha256.Sum256(proof)
 	return p.lookup(hex.EncodeToString(sum[:]), p.Mode)
 }
-func (p admissionConfig) lookup(digest, operation string) (diskGrant, string, error) {
+func (p AdmissionPolicy) lookup(digest, operation string) (diskGrant, string, error) {
 	var g diskGrant
 	raw, err := hex.DecodeString(digest)
 	if err != nil || len(raw) != 32 {
@@ -221,7 +221,7 @@ func parseChain(data []byte) ([]*x509.Certificate, error) {
 	}
 	return out, nil
 }
-func (p admissionConfig) issue(g diskGrant, receiptID string, csr *x509.CertificateRequest) ([]byte, error) {
+func (p AdmissionPolicy) issue(g diskGrant, receiptID string, csr *x509.CertificateRequest) ([]byte, error) {
 	ca, err := tls.LoadX509KeyPair(p.IssuerCert, p.IssuerKey)
 	if err != nil {
 		return nil, unavailable
@@ -266,7 +266,7 @@ func parseEnroll(data []byte) (id, proof []byte, csr *x509.CertificateRequest, e
 	}
 	return data[:16], data[18 : 18+n], csr, nil
 }
-func (p admissionConfig) decide(a *lifecycle.Attempt, conn net.Conn, tag byte, payload []byte) (byte, []byte, error) {
+func (p AdmissionPolicy) decide(a *lifecycle.Attempt, conn net.Conn, tag byte, payload []byte) (byte, []byte, error) {
 	var id, proof []byte
 	var csr *x509.CertificateRequest
 	var err error
@@ -351,7 +351,7 @@ func (p admissionConfig) decide(a *lifecycle.Attempt, conn net.Conn, tag byte, p
 	}
 	return result, chain, nil
 }
-func (p admissionConfig) accept(a *lifecycle.Attempt, conn net.Conn) error {
+func (p AdmissionPolicy) accept(a *lifecycle.Attempt, conn net.Conn) error {
 	tag, data, err := readRecord(conn)
 	if err != nil {
 		return err
@@ -407,7 +407,7 @@ func privateSigner(path string) (crypto.Signer, error) {
 	}
 	return s, nil
 }
-func (p admissionConfig) dial(conn net.Conn) error {
+func (p AdmissionPolicy) dial(ctx context.Context, conn net.Conn) error {
 	tag := opOpen
 	var body []byte
 	var key crypto.Signer
@@ -434,6 +434,9 @@ func (p admissionConfig) dial(conn net.Conn) error {
 		binary.BigEndian.PutUint16(id[16:], uint16(len(body)))
 		body = append(append(id, body...), csr...)
 		tag = opEnroll
+	}
+	if err := lifecycle.Check(ctx); err != nil {
+		return err
 	}
 	if err := writeRecord(conn, tag, body); err != nil {
 		return err
@@ -493,23 +496,29 @@ func (p admissionConfig) dial(conn net.Conn) error {
 	if _, err = leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return denied
 	}
+	if err = lifecycle.Check(ctx); err != nil {
+		return err
+	}
 	if err = commitFile(p.CertificateOut, output); err != nil {
 		return err
 	}
 	return enrolled
 }
-func admissionSocket(ctx context.Context, conn net.Conn, deadline time.Time, fn func() error) error {
+func admissionSocket(ctx context.Context, conn net.Conn, fn func() error) error {
 	tlsConn, ok := conn.(*tls.Conn)
 	if !ok || tlsConn.ConnectionState().NegotiatedProtocol != admissionALPN {
 		return incompatible
 	}
-	if err := conn.SetDeadline(deadline); err != nil {
-		return err
-	}
+	// SSH forwarded channels may not implement SetDeadline. Closing the
+	// carrier also interrupts the record reader on those streams.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	if err := fn(); err != nil {
+	if err := lifecycle.Check(ctx); err != nil {
 		return err
 	}
-	return conn.SetDeadline(time.Time{})
+	err := fn()
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	return err
 }

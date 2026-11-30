@@ -1,0 +1,95 @@
+package tcp
+
+import (
+	"context"
+	"crypto/tls"
+	"net"
+	"time"
+
+	"github.com/arcships/rutis-network/link/lifecycle"
+)
+
+// StreamPolicy applies TCP admission to an ordered stream supplied by another link.
+type StreamPolicy struct {
+	Security  *SecurityPolicy  `json:"security,omitempty"`
+	Admission *AdmissionPolicy `json:"admission,omitempty"`
+	CA        string           `json:"ca,omitempty"`
+	Cert      string           `json:"cert,omitempty"`
+	Key       string           `json:"key,omitempty"`
+}
+
+func (p StreamPolicy) config() config {
+	return config{Security: p.Security, Admission: p.Admission, CA: p.CA, Cert: p.Cert, Key: p.Key}
+}
+func (p StreamPolicy) Validate(dial bool) error { return p.config().validateSecurity(dial) }
+
+// StreamAdmission holds a validated role and TLS configuration for a forwarding leg.
+type StreamAdmission struct {
+	cfg      config
+	identity *tls.Config
+	dial     bool
+}
+
+func (p StreamPolicy) Prepare(dial bool) (*StreamAdmission, error) {
+	cfg := p.config()
+	if err := cfg.validateSecurity(dial); err != nil {
+		return nil, err
+	}
+	c := control{config: cfg, dial: dial}
+	identity, err := c.identity(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	return &StreamAdmission{cfg, identity, dial}, nil
+}
+
+// ErrEnrollmentComplete means the issued identity has been saved or delivered.
+// The caller closes this stream without opening a session.
+var ErrEnrollmentComplete = enrolled
+
+// Admit authenticates raw and confirms the row's grant before returning it.
+// The caller owns raw and must close it on any error.
+func (p *StreamAdmission) Admit(ctx context.Context, a *lifecycle.Attempt, raw net.Conn, serverName string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	conn := raw
+	if p.identity != nil {
+		var secure *tls.Conn
+		if p.dial {
+			identity := p.identity.Clone()
+			identity.ServerName = serverName
+			secure = tls.Client(raw, identity)
+		} else {
+			secure = tls.Server(raw, p.identity)
+		}
+		if err := secure.HandshakeContext(ctx); err != nil {
+			return nil, err
+		}
+		conn = secure
+	}
+	if err := p.cfg.confirm(ctx, a, conn, p.dial); err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+// Both direct and forwarded streams use the same authorization and record ordering.
+func (c config) confirm(ctx context.Context, a *lifecycle.Attempt, conn net.Conn, dial bool) error {
+	if err := lifecycle.Check(ctx); err != nil {
+		return err
+	}
+	if !dial && c.Admission != nil {
+		return admissionSocket(ctx, conn, func() error { return c.Admission.accept(a, conn) })
+	}
+	grant := certGrant(conn)
+	if c.Security != nil && c.Security.VerifyServer == "none" {
+		grant = ""
+	}
+	if err := a.Authorize(grant, time.Time{}); err != nil {
+		return err
+	}
+	if c.Admission != nil {
+		return admissionSocket(ctx, conn, func() error { return c.Admission.dial(ctx, conn) })
+	}
+	return nil
+}

@@ -148,6 +148,10 @@ test('pinned Go and Node clients on first contact without client credentials', a
     ['go', 'go:link-tcp-dial'],
     ['node', '../dial.ts'],
   ]) {
+    const encrypted = await startHost(env, id + '-encryption-only', [
+      row('dial', plugin, { port, security: { mode: 'tls', verifyServer: 'none' } }),
+    ])
+    await encrypted.call(proof)
     for (const pin of pins) {
       const client = await startHost(env, id + '-' + pin.algorithm, [
         row('dial', plugin, { port, security: { mode: 'tls', pin } }),

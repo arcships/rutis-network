@@ -16,27 +16,28 @@ import (
 var errPinMismatch = errors.New("pin-mismatch")
 var errNoAnchor = errors.New("no-trust-anchor")
 
-type serverPin struct {
+type ServerPin struct {
 	Algorithm string `json:"algorithm"`
 	Hex       string `json:"hex"`
 }
 
-type securityPolicy struct {
-	Mode       string     `json:"mode"`
-	ClientAuth string     `json:"clientAuth,omitempty"`
-	Cert       string     `json:"cert,omitempty"`
-	Key        string     `json:"key,omitempty"`
-	Pin        *serverPin `json:"pin,omitempty"`
+type SecurityPolicy struct {
+	VerifyServer string     `json:"verifyServer,omitempty"`
+	Mode         string     `json:"mode"`
+	ClientAuth   string     `json:"clientAuth,omitempty"`
+	Cert         string     `json:"cert,omitempty"`
+	Key          string     `json:"key,omitempty"`
+	Pin          *ServerPin `json:"pin,omitempty"`
 }
 
-func (p *securityPolicy) UnmarshalJSON(data []byte) error {
-	type fields securityPolicy
+func (p *SecurityPolicy) UnmarshalJSON(data []byte) error {
+	type fields SecurityPolicy
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	return dec.Decode((*fields)(p))
 }
 
-func (pin *serverPin) digest() ([]byte, error) {
+func (pin *ServerPin) digest() ([]byte, error) {
 	if pin == nil {
 		return nil, errNoAnchor
 	}
@@ -57,7 +58,13 @@ func (pin *serverPin) digest() ([]byte, error) {
 	return nil, errNoAnchor
 }
 
-func (p securityPolicy) validate(dial bool) error {
+func (p SecurityPolicy) validate(dial bool) error {
+	if p.VerifyServer != "" {
+		if dial && p.Mode == "tls" && p.VerifyServer == "none" && p.ClientAuth == "" && p.Cert == "" && p.Key == "" && p.Pin == nil {
+			return nil
+		}
+		return errors.New("verifyServer none requires encryption-only dial TLS")
+	}
 	switch p.Mode {
 	case "plain":
 		if p.Pin == nil && p.ClientAuth == "" && p.Cert == "" && p.Key == "" {
@@ -75,7 +82,7 @@ func (p securityPolicy) validate(dial bool) error {
 	return errors.New("invalid security mode or settings for this TCP role")
 }
 
-func (p securityPolicy) tlsConfig(dial bool) (*tls.Config, error) {
+func (p SecurityPolicy) tlsConfig(dial bool) (*tls.Config, error) {
 	if err := p.validate(dial); err != nil {
 		return nil, err
 	}
@@ -89,6 +96,10 @@ func (p securityPolicy) tlsConfig(dial bool) (*tls.Config, error) {
 			return nil, errCredentials
 		}
 		cfg.Certificates = []tls.Certificate{cert}
+		return cfg, nil
+	}
+	if p.VerifyServer == "none" {
+		cfg.InsecureSkipVerify = true // Explicit encryption-only policy.
 		return cfg, nil
 	}
 	expected, err := p.Pin.digest()
@@ -136,5 +147,9 @@ func securitySchema(dial bool) map[string]any {
 		fields["clientAuth"], fields["cert"], fields["key"] = map[string]any{"const": "none"}, text, text
 		required = append(required, "clientAuth", "cert", "key")
 	}
-	return map[string]any{"oneOf": []map[string]any{plain, {"type": "object", "required": required, "properties": fields, "additionalProperties": false}}}
+	variants := []map[string]any{plain, {"type": "object", "required": required, "properties": fields, "additionalProperties": false}}
+	if dial {
+		variants = append(variants, map[string]any{"type": "object", "required": []string{"mode", "verifyServer"}, "properties": map[string]any{"mode": map[string]any{"const": "tls"}, "verifyServer": map[string]any{"const": "none"}}, "additionalProperties": false})
+	}
+	return map[string]any{"oneOf": variants}
 }

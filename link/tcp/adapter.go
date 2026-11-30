@@ -205,19 +205,11 @@ func (c *control) openDial(ctx context.Context, dest target) (result <-chan erro
 		}
 		raw = secure
 	}
-	if p := c.config.Admission; p != nil {
-		deadline, _ := connectCtx.Deadline()
-		err = admissionSocket(ctx, raw, deadline, func() error { return p.dial(raw) })
-		if err != nil {
-			raw.Close()
-			return nil, err
-		}
-	}
-	if err = a.Authorize(certGrant(raw), time.Time{}); err != nil {
+	if err = c.config.confirm(connectCtx, a, raw, true); err != nil {
 		raw.Close()
 		return nil, err
 	}
-	done, err := c.openTracked(a, raw)
+	done, err := OpenAdmitted(a, c.row, raw, c.sessions)
 	if err == nil {
 		c.phase("connected")
 	}
@@ -316,7 +308,8 @@ func AdmitTLS(ctx context.Context, conn net.Conn, identity *tls.Config) (*tls.Co
 	return secure, nil
 }
 
-func (c *control) openTracked(a *lifecycle.Attempt, conn net.Conn) (<-chan error, error) {
+// OpenAdmitted mounts a verified stream and checks its grant before every delivery.
+func OpenAdmitted(a *lifecycle.Attempt, row context.Context, conn net.Conn, service Sessions) (<-chan error, error) {
 	sessions := Sessions{Open: func(row context.Context, far Far) (Near, error) {
 		if err := a.Check(); err != nil {
 			return Near{}, err
@@ -328,7 +321,7 @@ func (c *control) openTracked(a *lifecycle.Attempt, conn net.Conn) (<-chan error
 			}
 			return send(b)
 		}
-		near, err := c.sessions.Open(row, far)
+		near, err := service.Open(row, far)
 		if err != nil {
 			return near, err
 		}
@@ -342,7 +335,7 @@ func (c *control) openTracked(a *lifecycle.Attempt, conn net.Conn) (<-chan error
 		}
 		return near, nil
 	}}
-	done, err := OpenManaged(a, c.row, conn, sessions)
+	done, err := OpenManaged(a, row, conn, sessions)
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +408,7 @@ func (c *control) accept(ctx context.Context, listener net.Listener, identity *t
 		go func() {
 			defer clients.Done()
 			a := c.life.Begin(ctx)
-			ctx := context.Context(a)
+			run := context.Context(a)
 			deadline := time.Now().Add(handshakeTimeout)
 			if anonymousSlots != nil {
 				defer func() { <-anonymousSlots }()
@@ -423,14 +416,14 @@ func (c *control) accept(ctx context.Context, listener net.Listener, identity *t
 			var err error
 			switch {
 			case c.config.Security == nil:
-				secure, handshakeErr := AdmitTLS(ctx, conn, identity)
+				secure, handshakeErr := AdmitTLS(run, conn, identity)
 				err = handshakeErr
 				if err == nil {
 					conn = secure
 				}
 			case !c.config.plain():
 				secure := tls.Server(conn, identity)
-				handshake, cancel := context.WithTimeout(ctx, handshakeTimeout)
+				handshake, cancel := context.WithDeadline(run, deadline)
 				err = secure.HandshakeContext(handshake)
 				cancel()
 				if err != nil {
@@ -439,16 +432,14 @@ func (c *control) accept(ctx context.Context, listener net.Listener, identity *t
 				conn = secure
 			}
 			if err == nil {
-				if p := c.config.Admission; p != nil {
-					err = admissionSocket(ctx, conn, deadline, func() error { return p.accept(a, conn) })
-				} else {
-					err = a.Authorize(certGrant(conn), time.Time{})
-				}
+				check, cancel := context.WithDeadline(run, deadline)
+				err = c.config.confirm(check, a, conn, false)
+				cancel()
 			}
 			<-slots
 			if err == nil {
 				var done <-chan error
-				done, err = c.openTracked(a, conn)
+				done, err = OpenAdmitted(a, c.row, conn, c.sessions)
 				if err == nil {
 					c.update(func(s *snapshot) { s.Connections++ })
 					err = <-done

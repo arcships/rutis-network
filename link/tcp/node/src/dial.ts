@@ -17,7 +17,10 @@ interface Config {
   admission?: Admission
   port: number
   host?: string
-  security?: { mode: 'plain' } | { mode: 'tls'; pin: Pin }
+  security?:
+    | { mode: 'plain' }
+    | { mode: 'tls'; pin: Pin; verifyServer?: never }
+    | { mode: 'tls'; verifyServer: 'none'; pin?: never }
   ca?: string
   cert?: string
   key?: string
@@ -67,6 +70,12 @@ export function createTcpDial(onLifecycle?: (control: RowControl) => void) {
             },
             {
               type: 'object',
+              required: ['mode', 'verifyServer'],
+              properties: { mode: { const: 'tls' }, verifyServer: { const: 'none' } },
+              additionalProperties: false,
+            },
+            {
+              type: 'object',
               required: ['mode', 'pin'],
               properties: {
                 mode: { const: 'tls' },
@@ -98,9 +107,12 @@ export function createTcpDial(onLifecycle?: (control: RowControl) => void) {
       }
       const host = config.host ?? '127.0.0.1'
 
-      if (config.admission && config.security?.mode === 'plain') throw Error('admission requires TLS')
+      const anonymous =
+        config.security?.mode === 'plain' ||
+        (config.security?.mode === 'tls' && config.security.verifyServer === 'none')
+      if (config.admission && anonymous) throw Error('admission requires authenticated TLS')
       const history = new LinkRow()
-      const attempt = history.begin(ctx.signal, config.security?.mode === 'plain' ? '' : host)
+      const attempt = history.begin(ctx.signal, anonymous ? '' : host)
 
       ctx.effect(() => history.end())
       let socket: Socket
@@ -127,11 +139,12 @@ export function createTcpDial(onLifecycle?: (control: RowControl) => void) {
             socket = connectPlain({ host, port: config.port, keepAlive: true })
           } else if (
             policy?.mode === 'tls' &&
-            Object.keys(policy).every((k) => k === 'mode' || k === 'pin')
+            (policy.verifyServer === 'none'
+              ? Object.keys(policy).every((k) => k === 'mode' || k === 'verifyServer')
+              : Object.keys(policy).every((k) => k === 'mode' || k === 'pin'))
           ) {
-            const expected = parsePin(policy.pin)
-            // This mode authenticates the server by its out-of-band public key.
-            // No application bytes or client credentials are sent before checkPin.
+            const expected = policy.verifyServer === 'none' ? undefined : parsePin(policy.pin)
+            // A pin, when selected, is verified before sending application data.
             const tls = connect({
               ALPNProtocols: config.admission ? [alpn] : undefined,
               host,
@@ -141,7 +154,7 @@ export function createTcpDial(onLifecycle?: (control: RowControl) => void) {
               rejectUnauthorized: false,
             })
             socket = tls
-            verify = () => checkPin(tls.getPeerX509Certificate(), expected)
+            if (expected) verify = () => checkPin(tls.getPeerX509Certificate(), expected)
           } else {
             throw Error('invalid TCP security policy')
           }

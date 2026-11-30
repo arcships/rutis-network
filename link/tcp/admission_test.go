@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-func installInvite(t *testing.T, p admissionConfig, proof []byte) {
+func installInvite(t *testing.T, p AdmissionPolicy, proof []byte) {
 	t.Helper()
 	sum := sha256.Sum256(proof)
 	body, _ := json.Marshal(diskGrant{ID: "device-A", Audience: p.Audience, Operation: p.Mode, ExpiresAt: time.Now().Add(time.Minute)})
@@ -27,7 +27,7 @@ func installInvite(t *testing.T, p admissionConfig, proof []byte) {
 	}
 }
 func TestConcurrentRedemptionSurvivesLostReplyAndRestart(t *testing.T) {
-	p := admissionConfig{Mode: "invite", Audience: "office", GrantDir: t.TempDir()}
+	p := AdmissionPolicy{Mode: "invite", Audience: "office", GrantDir: t.TempDir()}
 	proof := []byte("test-proof")
 	installInvite(t, p, proof)
 	var wg sync.WaitGroup
@@ -117,14 +117,14 @@ func TestAdmissionLeavesFirstFrameAndRejectsUnacknowledgedPeer(t *testing.T) {
 	defer c.Close()
 	defer s.Close()
 	go func() { defer s.Close(); readRecord(s); s.Write([]byte{0, 0, 0, 1, ready, 0, 0, 0, 1, 'x'}) }()
-	if err := (admissionConfig{Mode: "open"}).dial(c); err != nil {
+	if err := (AdmissionPolicy{Mode: "open"}).dial(t.Context(), c); err != nil {
 		t.Fatal(err)
 	}
 	frame, err := readFrame(c)
 	if err != nil || string(frame) != "x" {
 		t.Fatal(frame, err)
 	}
-	if err := admissionSocket(context.Background(), c, time.Now(), func() error { panic("unexpected proof") }); err != incompatible {
+	if err := admissionSocket(context.Background(), c, func() error { panic("unexpected proof") }); err != incompatible {
 		t.Fatal(err)
 	}
 }
