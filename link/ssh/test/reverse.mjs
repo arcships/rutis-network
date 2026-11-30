@@ -2,6 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { createConnection, createServer } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -243,5 +244,74 @@ test(
     await forwardPeer.call('forwarded')
     await office.rootCall('rutis/loader.remove', ['accept'])
     await forwardPeer.call('forwarded', 41)
+  },
+)
+
+test(
+  'gateway-only and invited inner streams connect through direct and reverse SSH channels',
+  { timeout: 60000 },
+  async (t) => {
+    const env = await setup(t)
+    await exec('go', ['build', '-o', join(env.goDir, 'link-ssh'), './cmd/link-ssh'], {
+      cwd: new URL('../', import.meta.url),
+    })
+    const gateway = await relay(env)
+    const { cert, key } = env.identity
+    const serverKey = new X509Certificate(await readFile(cert)).publicKey.export({
+      format: 'der',
+      type: 'spki',
+    })
+    const pin = { algorithm: 'sha256-spki', hex: createHash('sha256').update(serverKey).digest('hex') }
+    const proof = randomBytes(32),
+      proofFile = join(env.dir, 'proof')
+    await writeFile(proofFile, proof)
+    await writeFile(
+      join(env.dir, createHash('sha256').update(proof).digest('hex') + '.json'),
+      JSON.stringify({
+        id: 'coast',
+        operation: 'invite',
+        audience: 'office',
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+      }),
+    )
+    for (const mode of ['plain', 'invite']) {
+      const publicPort = await availablePort()
+      const address = '127.0.0.1:' + publicPort
+      const serverInner =
+        mode === 'plain'
+          ? { security: { mode: 'plain' } }
+          : {
+              security: { mode: 'tls', clientAuth: 'none', cert, key },
+              admission: { mode: 'invite', audience: 'office', grantDir: env.dir },
+            }
+      const clientInner =
+        mode === 'plain'
+          ? { security: { mode: 'plain' } }
+          : { security: { mode: 'tls', pin }, admission: { mode: 'invite', proofFile } }
+      const common = { sshAddress: gateway.direct, profile: 'p', reconnect: false }
+      const office = await startHost(env, 'office-' + mode, [
+        row('wire', 'go:link-ssh-listen', {
+          ...common,
+          listenAddress: address,
+          profiles: { p: { ...gateway.profile, inner: serverInner } },
+        }),
+        row('beacon', 'test/fixtures/witness.mjs', { proof: mode }),
+      ])
+      await office.waitFor(/link\/ssh listening/)
+      const coast = await startHost(env, 'coast-' + mode, [
+        row('wire', 'go:link-ssh-dial', {
+          ...common,
+          targetAddress: address,
+          profiles: { p: { ...gateway.profile, inner: clientInner } },
+        }),
+      ])
+      await coast.call(mode)
+      if (mode === 'invite') {
+        const receipt = JSON.parse(
+          await readFile(join(env.dir, createHash('sha256').update(proof).digest('hex') + '.spent'), 'utf8'),
+        )
+        assert.equal(receipt.ID, 'coast')
+      }
+    }
   },
 )

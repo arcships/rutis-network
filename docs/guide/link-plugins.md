@@ -29,6 +29,12 @@ TCP 的默认策略为 mTLS。显式裸 TCP 的双端配置、外层隧道的信
 
 ## Go SSH 插件
 
+SSH 拨号和反向监听 profile 的 `inner` 接受 TCP 流策略。仅认证网关时，两端均配置 `"inner":{"security":{"mode":"plain"}}`，状态报告 `endpointAuth: none`。使用邀请时，在反向监听的 `inner` 中配置 TCP 监听端的 TLS 身份及邀请策略，在拨号端的 `inner` 中配置可信服务端指纹和对应的邀请凭据。转发流完成 TLS 和准入交换后才挂载会话。原有 `ca`、`cert`、`key` profile 继续使用内层 mTLS。
+
+SSH profile 可配置 `signerService`，提供 `publicKey(profile)` 及 `sign(profile, data, algorithm)`，返回 SSH 签名的 `format` 和 `blob`。签名在本地验证。撤销 profile 会关闭该跳板连接及其转发；反向监听的独立 mTLS 连接可按 `spki:<SHA-256 十六进制>` 撤销。纯转发可按流句柄关闭。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
+
+三个 SSH 角色都支持在 profile 中用 `hostKeySHA256` 固定跳板机密钥，填入从可信管理员取得的完整 OpenSSH `SHA256:…` 指纹。`knownHosts` 与 `hostKeySHA256` 二选一。跳板密钥变化时返回 `ssh-host-key-rejected` 并停止重拨。用户密钥或 agent 登录和内层端点策略继续生效。
+
 `go:link-ssh-dial` 通过 SSH 连接目标 listener。使用 VPS 中继时，接收端的 `go:link-ssh-listen` 申请远端回环端口并直接接入 rutis 会话，`go:link-ssh-tunnel` 则将入站流转发给现有 TCP 服务。两端都拨入 VPS 原有的 SSH 端口。每个行实例独立提供配置、启停、状态和重连控制。[两端配置、控制接口与测试](../design/03-link-ssh.md)
 
 ## WebRTC 浏览器与原生连接

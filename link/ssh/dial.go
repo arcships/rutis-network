@@ -2,8 +2,8 @@ package linkssh
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"net"
 	"os"
@@ -37,13 +37,38 @@ type sessionStream struct {
 
 func (t *sessionStream) Close() error { return t.transport.Close() }
 
-func authenticate(ctx context.Context, raw net.Conn, address string, p profile) (*ssh.Client, error) {
+func (p profile) hostVerifier(address string) (ssh.HostKeyCallback, []string, error) {
+	if !p.validTrust() {
+		return nil, nil, errCredentials
+	}
+	if p.HostKeySHA256 != "" {
+		return func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			if ssh.FingerprintSHA256(key) != p.HostKeySHA256 {
+				return errHostKey
+			}
+			return nil
+		}, nil, nil
+	}
 	hosts, err := knownhosts.NewDB(p.KnownHosts)
 	if err != nil {
-		return nil, errCredentials
+		return nil, nil, errCredentials
+	}
+	return hosts.HostKeyCallback(), hosts.HostKeyAlgorithms(address), nil
+}
+
+func authenticate(ctx context.Context, raw net.Conn, address string, p profile) (*ssh.Client, error) {
+	trust, pinned, err := p.hostVerifier(address)
+	if err != nil {
+		return nil, err
 	}
 	var auth ssh.AuthMethod
-	if p.IdentityFile != "" {
+	if p.signer != nil {
+		signer, err := p.signer(ctx)
+		if err != nil {
+			return nil, errCredentials
+		}
+		auth = ssh.PublicKeys(signer)
+	} else if p.IdentityFile != "" {
 		key, err := os.ReadFile(p.IdentityFile)
 		if err != nil {
 			return nil, errCredentials
@@ -66,12 +91,10 @@ func authenticate(ctx context.Context, raw net.Conn, address string, p profile) 
 	// Prefer a pinned key on multi-key servers. Keep other supported host
 	// algorithms available for certificates signed by a trusted host CA.
 	algorithms := ssh.SupportedAlgorithms()
-	pinned := hosts.HostKeyAlgorithms(address)
 	hostKeys := algorithms.HostKeys
 	sort.SliceStable(hostKeys, func(i, j int) bool {
 		return slices.Contains(pinned, hostKeys[i]) && !slices.Contains(pinned, hostKeys[j])
 	})
-	trust := hosts.HostKeyCallback()
 	cfg := &ssh.ClientConfig{
 		User:              p.User,
 		Auth:              []ssh.AuthMethod{auth},
@@ -105,13 +128,32 @@ func authenticate(ctx context.Context, raw net.Conn, address string, p profile) 
 // open bounds SSH negotiation and the first channel or remote bind request.
 // Each row owns a dedicated SSH connection. Reverse roles share it among their streams.
 func (c *control) open(run context.Context, e endpoint) (done <-chan error, err error) {
+	a, err := lifecycle.Start(run, c.life, e.Profile)
+	if err != nil {
+		return nil, err
+	}
+	run = a
+	defer func() {
+		if err != nil {
+			a.Complete(err)
+		} else {
+			a.Forwarding()
+			done = a.Join(done)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(run, 10*time.Second)
 	defer cancel()
-	c.update(func(s *snapshot) { s.Phase, s.RetryAt = "dialing", "" })
 	p := c.profiles[e.Profile]
-	var identity *tls.Config
+	c.update(func(s *snapshot) {
+		s.Phase, s.RetryAt = "dialing", ""
+		s.EndpointAuth = ""
+		if p.Inner != nil && p.Inner.Security != nil && (p.Inner.Security.Mode == "plain" || p.Inner.Security.VerifyServer == "none") {
+			s.EndpointAuth = "none"
+		}
+	})
+	var admission *tcp.StreamAdmission
 	if c.role != tunnelRole {
-		identity, err = tcp.LoadTLSCredentials(p.CA, p.Cert, p.Key)
+		admission, err = p.innerPolicy().Prepare(c.role == dialRole)
 		if err != nil {
 			return nil, err
 		}
@@ -146,28 +188,47 @@ func (c *control) open(run context.Context, e endpoint) (done <-chan error, err 
 		if !stop() {
 			return nil, ctx.Err()
 		}
-		return c.serveReverse(run, client, ln, identity, e.LocalTarget), nil
+		return c.serveReverse(run, client, ln, admission, e.LocalTarget), nil
 	}
-	conn, err := dialStream(ctx, client, e, identity)
+	stream, err := dialStream(ctx, client, e)
 	if err != nil {
 		return nil, err
 	}
-	if !stop() {
-		return nil, ctx.Err()
+	inner := c.beginStream(run)
+	deadline, _ := ctx.Deadline()
+	handshake, finishHandshake := context.WithDeadline(inner, deadline)
+	serverName := e.ServerName
+	if serverName == "" {
+		host, _, _ := net.SplitHostPort(e.TargetAddress)
+		serverName, _, _ = strings.Cut(host, "%")
 	}
-	done, err = tcp.OpenManaged(run, c.row, &sessionStream{Conn: conn, transport: raw}, c.sessions)
-	if err == nil {
-		c.update(func(s *snapshot) { s.Phase, s.LastError = "connected", "" })
+	conn, err := admission.Admit(handshake, inner, stream, serverName)
+	finishHandshake()
+	if err == nil && !stop() {
+		err = ctx.Err()
 	}
-	return done, err
+	if err != nil {
+		inner.Finish(errorCode(err))
+		return nil, err
+	}
+	done, err = tcp.OpenAdmitted(inner, c.row, &sessionStream{Conn: conn, transport: raw}, c.sessions)
+	if err != nil {
+		inner.Finish(errorCode(err))
+		return nil, err
+	}
+	c.update(func(s *snapshot) { s.Phase, s.LastError = "connected", "" })
+	return done, nil
 }
 
-func dialStream(ctx context.Context, client *ssh.Client, e endpoint, identity *tls.Config) (net.Conn, error) {
-	identity.ServerName = e.ServerName
-	if identity.ServerName == "" {
-		host, _, _ := net.SplitHostPort(e.TargetAddress)
-		identity.ServerName, _, _ = strings.Cut(host, "%")
+func (c *control) beginStream(ctx context.Context) *lifecycle.Attempt {
+	life := c.life
+	if life == nil {
+		life = lifecycle.New()
 	}
+	return life.Begin(ctx)
+}
+
+func dialStream(ctx context.Context, client *ssh.Client, e endpoint) (net.Conn, error) {
 	stream, err := client.DialContext(ctx, "tcp", e.TargetAddress)
 	if err != nil {
 		var reject *ssh.OpenChannelError
@@ -181,14 +242,13 @@ func dialStream(ctx context.Context, client *ssh.Client, e endpoint, identity *t
 		}
 		return nil, err
 	}
-	secure := tls.Client(stream, identity)
-	if err := secure.HandshakeContext(ctx); err != nil {
-		return nil, err
-	}
-	return secure, nil
+	return stream, nil
 }
 
 func errorCode(err error) string {
+	if errors.Is(err, lifecycle.ErrRevoked) {
+		return "revoked"
+	}
 	if errors.Is(err, io.EOF) {
 		return "connection-closed"
 	}
@@ -202,7 +262,7 @@ func errorCode(err error) string {
 
 func retryDelay(code string, backoff time.Duration) time.Duration {
 	switch code {
-	case "ssh-host-key-rejected", "ssh-forward-denied", "incompatible-ssh", "incompatible-tls":
+	case "admission-denied", "admission-malformed", "incompatible-admission", "pin-mismatch", "online-expired", "revoked", "ssh-host-key-rejected", "ssh-forward-denied", "incompatible-ssh", "incompatible-tls":
 		return 0
 	case "invalid-credentials", "ssh-handshake-failed", "certificate-rejected":
 		return 30 * time.Second
