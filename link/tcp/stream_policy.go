@@ -21,6 +21,8 @@ type StreamPolicy struct {
 func (p StreamPolicy) config() config {
 	return config{Security: p.Security, Admission: p.Admission, CA: p.CA, Cert: p.Cert, Key: p.Key}
 }
+
+// Validate checks the configuration before allocating a carrier.
 func (p StreamPolicy) Validate(dial bool) error { return p.config().validateSecurity(dial) }
 
 // StreamAdmission holds a validated role and TLS configuration for a forwarding leg.
@@ -30,13 +32,13 @@ type StreamAdmission struct {
 	dial     bool
 }
 
+// Prepare loads TLS material for one dial or listen policy.
 func (p StreamPolicy) Prepare(dial bool) (*StreamAdmission, error) {
 	cfg := p.config()
 	if err := cfg.validateSecurity(dial); err != nil {
 		return nil, err
 	}
-	c := control{config: cfg, dial: dial}
-	identity, err := c.identity(context.Background())
+	identity, err := cfg.fileIdentity(dial)
 	if err != nil {
 		return nil, err
 	}
@@ -50,6 +52,9 @@ var ErrEnrollmentComplete = enrolled
 // Admit authenticates raw and confirms the row's grant before returning it.
 // The caller owns raw and must close it on any error.
 func (p *StreamAdmission) Admit(ctx context.Context, a *lifecycle.Attempt, raw net.Conn, serverName string) (net.Conn, error) {
+	if p == nil || (p.identity == nil && !p.cfg.plain()) {
+		return nil, errCredentials
+	}
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	conn := raw
@@ -92,4 +97,34 @@ func (c config) confirm(ctx context.Context, a *lifecycle.Attempt, conn net.Conn
 		return admissionSocket(ctx, conn, func() error { return c.Admission.dial(ctx, conn) })
 	}
 	return nil
+}
+
+func (c config) fileIdentity(dial bool) (*tls.Config, error) {
+	if c.Security != nil {
+		return c.negotiation(c.Security.tlsConfig(dial))
+	}
+	return c.negotiation(LoadTLSCredentials(c.CA, c.Cert, c.Key))
+}
+func (c config) negotiation(identity *tls.Config, err error) (*tls.Config, error) {
+	if err != nil || c.Admission == nil {
+		return identity, err
+	}
+	if identity == nil {
+		return nil, incompatible
+	}
+	identity.MinVersion = tls.VersionTLS13
+	identity.NextProtos = []string{admissionALPN}
+	identity.SessionTicketsDisabled = true
+	return identity, nil
+}
+
+// StreamPolicySchema describes the forwarded-stream configuration for the given role.
+func StreamPolicySchema(dial bool) map[string]any {
+	text := map[string]any{"type": "string", "minLength": 1}
+	return map[string]any{"type": "object", "additionalProperties": false,
+		"properties": map[string]any{"security": securitySchema(dial), "admission": admissionSchema(), "ca": text, "cert": text, "key": text},
+		"oneOf": []map[string]any{
+			{"required": []string{"security"}, "properties": map[string]any{"ca": false, "cert": false, "key": false}},
+			{"required": []string{"ca", "cert", "key"}, "properties": map[string]any{"security": false}},
+		}}
 }
