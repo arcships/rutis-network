@@ -28,6 +28,23 @@ interface ProbeClient {
     suspend fun count(): Int
 }
 
+// Ktor reads ahead, so its parser keeps the configured maximum. Apply the
+// current RCP limit when the protocol consumes each buffered message.
+internal fun probeSocket(session: DefaultWebSocketServerSession): BinarySocket = object : BinarySocket {
+    private var limit = 128
+    override fun setReadLimit(bytes: Int) { limit = bytes }
+    override suspend fun read(): ByteArray {
+        val data = (session.incoming.receive() as? Frame.Binary)?.data ?: throw RcpException(Reason.FRAME)
+        if (data.size > limit) throw RcpException(Reason.SIZE)
+        return data
+    }
+    override suspend fun write(bytes: ByteArray) {
+        session.send(Frame.Binary(true, bytes))
+        session.flush()
+    }
+    override fun abort() { session.cancel() }
+}
+
 internal suspend fun exchange(config: JsonObject, dir: File) {
     fun field(key: String) = config.getValue(key).jsonPrimitive.content
     fun key(name: String) = Base64.getDecoder().decode(field(name))
@@ -43,13 +60,7 @@ internal suspend fun exchange(config: JsonObject, dir: File) {
     val server = if (field("mode") == "listen") embeddedServer(CIO, host = "127.0.0.1", port = 0) {
         install(WebSockets) { maxFrameSize = limits.maxMessage.toLong() + 33 }
         routing { webSocket("/pair") {
-            val session = this
-            if (!accepted.complete(object : BinarySocket {
-                override fun setReadLimit(bytes: Int) { session.maxFrameSize = bytes.toLong() }
-                override suspend fun read() = (session.incoming.receive() as Frame.Binary).data
-                override suspend fun write(bytes: ByteArray) { session.send(Frame.Binary(true, bytes)); session.flush() }
-                override fun abort() { session.cancel() }
-            })) return@webSocket
+            if (!accepted.complete(probeSocket(this))) return@webSocket
             awaitCancellation()
         } }
     }.start(wait = false) else null

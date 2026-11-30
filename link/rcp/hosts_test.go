@@ -280,6 +280,10 @@ type relayFixture struct {
 // Each relay slot has its own lifetime. Frames sent before the other role
 // joins are dropped, and replacing one role leaves the other socket alive.
 func testRelay(t *testing.T, publicClientKey []byte) *relayFixture {
+	return testRelayWithWriteTimeout(t, publicClientKey, time.Second)
+}
+
+func testRelayWithWriteTimeout(t *testing.T, publicClientKey []byte, writeTimeout time.Duration) *relayFixture {
 	relay := &relayFixture{droppedOffer: make(chan struct{})}
 	markDropped := sync.OnceFunc(func() { close(relay.droppedOffer) })
 	var duplicateOffer sync.Once
@@ -369,8 +373,9 @@ func testRelay(t *testing.T, publicClientKey []byte) *relayFixture {
 			}
 			mu.Lock()
 			if dst := sockets[other]; dst != nil && sockets[role] == conn {
-				dst.SetWriteDeadline(time.Now().Add(time.Second))
+				dst.SetWriteDeadline(time.Now().Add(writeTimeout))
 				if err := dst.WriteMessage(kind, b); err != nil {
+					t.Logf("relay %s -> %s write failed (%d bytes): %v", role, other, len(b), err)
 					dst.Close()
 				} else if role == "client" && isPair(b) {
 					// Deliver one duplicate before READY, as on a delayed pairing response.

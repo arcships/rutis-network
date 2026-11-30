@@ -51,7 +51,9 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 	client.Binding, daemon.Binding = []byte("second-grant"), []byte("second-grant")
 	listen := ""
 	if path == "relay" {
-		relay := testRelay(t, daemon.PeerKey)
+		// The device probes use a 10-second heartbeat and tolerate three missed beats.
+		// Give a slow receiver the same write budget as the endpoints.
+		relay := testRelayWithWriteTimeout(t, daemon.PeerKey, 30*time.Second)
 		client.Address = relay.url + "/client?ticket=test-private-ticket"
 		daemon.Address = relay.url + "/daemon?ticket=test-private-ticket"
 	} else if pair[1] == "go" {
