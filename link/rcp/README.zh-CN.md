@@ -79,12 +79,12 @@ SDK 调度重连；适配器逐次获取凭据，验证对端 READY 后交付通
 在 macOS 上启动 Android 模拟器（API 29 或更高）和 iOS 模拟器（iOS 17 或更高）。使用 Xcode、JDK 17、Python 3、Go、Node 和 Android SDK 34，把 `adb` 放在 PATH。下面的命令从仓库根目录运行，SHA 填干净 SDK 检出的完整提交。Go 对照可用 `RUTIS_HOST` 指定已发布宿主，默认取自已有的 npm 锁文件。
 
 ```sh
-RUTIS_SDK=/path/to/rutis RCP_SDK_SHA="$(git -C /path/to/rutis rev-parse HEAD)" \
+RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=2d5259e887cb0732f79754adb1de014e8f33245d \
 RCP_ANDROID_SERIAL=emulator-5554 RCP_IOS_UDID="$ios_udid" \
 make integration-rcp-candidate
 ```
 
-从 `xcrun simctl list devices booted` 取 UDID 填入 `ios_udid`，从 `adb devices` 取序列号。Gradle 和 SwiftPM 从同一检出解析依赖。命令跑六项桌面用例，构建并安装 instrumentation APK、构建模拟器 XCTest，再在这两个设备上跑同样六项。双 App 均显式启用 `servicesOnly`，Go 宿主对照使用默认构造器。失败时，日志列出两端是否连接、是否装载及回显是否完成。[模拟器故障跟踪](https://github.com/arcships/rutis-network/issues/77)
+从 `xcrun simctl list devices booted` 取 UDID 填入 `ios_udid`，从 `adb devices` 取序列号。Gradle 和 SwiftPM 从同一检出解析依赖。命令跑六项桌面用例，构建并安装 instrumentation APK、构建模拟器 XCTest，再在这两个设备上跑同样六项。双 App 均显式启用 `servicesOnly`，Go 宿主对照使用默认带事件的宿主模式。失败时，日志列出两端是否连接、是否装载及回显是否完成。[模拟器故障跟踪](https://github.com/arcships/rutis-network/issues/77)
 
 ## 验证
 

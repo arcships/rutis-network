@@ -79,12 +79,12 @@ Run `make integration-rcp-host-matrix` on macOS with Xcode, JDK 17, Node and Go.
 On macOS, boot an Android emulator (API 29 or newer) and an iOS simulator (iOS 17 or newer). Use Xcode, JDK 17, Python 3, Go, Node, and Android SDK 34 with `adb` on PATH. From the repository root, run the command below with the exact commit of the clean SDK checkout. `RUTIS_HOST` may point to a published host binary for the Go controls; the default comes from the existing npm lockfile.
 
 ```sh
-RUTIS_SDK=/path/to/rutis RCP_SDK_SHA="$(git -C /path/to/rutis rev-parse HEAD)" \
+RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=2d5259e887cb0732f79754adb1de014e8f33245d \
 RCP_ANDROID_SERIAL=emulator-5554 RCP_IOS_UDID="$ios_udid" \
 make integration-rcp-candidate
 ```
 
-Set `ios_udid` from `xcrun simctl list devices booted` and choose the serial from `adb devices`. Gradle and SwiftPM resolve the same checkout. The command runs six desktop cases, builds and installs the instrumentation APK and builds the simulator XCTest, then runs the same six cases on those devices. App pairs select `servicesOnly` on both ends. The Go controls use the default constructor. Inspect the per-peer connected, installed and RPC-complete markers on a failure. [Simulator failures](https://github.com/arcships/rutis-network/issues/77)
+Set `ios_udid` from `xcrun simctl list devices booted` and choose the serial from `adb devices`. Gradle and SwiftPM resolve the same checkout. The command runs six desktop cases, builds and installs the instrumentation APK and builds the simulator XCTest, then runs the same six cases on those devices. App pairs select `servicesOnly` on both ends. The Go controls use the default event-host mode. Inspect the per-peer connected, installed and RPC-complete markers on a failure. [Simulator failures](https://github.com/arcships/rutis-network/issues/77)
 
 ## Verify
 
