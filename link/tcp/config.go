@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"strconv"
@@ -13,10 +14,15 @@ import (
 
 // A nil port distinguishes an unconfigured managed listener from port zero.
 type config struct {
-	CA             string `json:"ca"`
-	Cert           string `json:"cert"`
-	Key            string `json:"key"`
-	ControlService string `json:"controlService"`
+	CredentialService string           `json:"credentialService,omitempty"`
+	LifecycleService  string           `json:"lifecycleService,omitempty"`
+	Admission         *AdmissionPolicy `json:"admission,omitempty"`
+	Security          *SecurityPolicy  `json:"security"`
+	BindHost          string           `json:"bindHost"`
+	CA                string           `json:"ca"`
+	Cert              string           `json:"cert"`
+	Key               string           `json:"key"`
+	ControlService    string           `json:"controlService"`
 	// Older local configs injected the manager into the transport itself.
 	LegacyReceiver json.RawMessage `json:"controlReceiver"`
 	AutoStart      *bool           `json:"autoStart"`
@@ -24,6 +30,41 @@ type config struct {
 	Port           *int            `json:"port"`
 	ServerName     string          `json:"servername"`
 	Reconnect      *bool           `json:"reconnect"`
+}
+
+func (c config) plain() bool { return c.Security != nil && c.Security.Mode == "plain" }
+
+func (c config) validateSecurity(dial bool) error {
+	if c.Admission != nil {
+		if !dial && c.Admission.Mode == "open" && c.Admission.GrantDir != "" && c.Security != nil {
+			return errors.New("enrolled OPEN requires mTLS")
+		}
+		if c.plain() || c.Security != nil && c.Security.VerifyServer == "none" {
+			return errors.New("acknowledged admission requires authenticated TLS")
+		}
+		if err := c.Admission.validate(dial); err != nil {
+			return err
+		}
+	}
+	if c.BindHost != "" && (dial || net.ParseIP(c.BindHost) == nil) {
+		return errors.New("bindHost requires a listener IP address")
+	}
+	if c.CredentialService != "" {
+		if c.Security != nil || c.CA != "" || c.Cert != "" || c.Key != "" {
+			return errors.New("choose one mTLS credential source")
+		}
+		return nil
+	}
+	if c.Security == nil {
+		if c.CA == "" || c.Cert == "" || c.Key == "" {
+			return errors.New("mTLS requires ca, cert and key")
+		}
+		return nil
+	}
+	if c.CA != "" || c.Cert != "" || c.Key != "" || c.ServerName != "" {
+		return errors.New("security excludes legacy TLS settings")
+	}
+	return c.Security.validate(dial)
 }
 
 func schema(dial bool) map[string]any {
@@ -37,9 +78,23 @@ func schema(dial bool) map[string]any {
 		props["servername"] = text
 		props["reconnect"] = flag
 	}
+	if !dial {
+		props["bindHost"] = text
+	}
+	props["admission"] = admissionSchema()
+	props["credentialService"] = text
+	props["lifecycleService"] = text
+	props["security"] = securitySchema(dial)
 	props["port"] = map[string]any{"type": "integer", "minimum": minPort, "maximum": 65535}
+	securityProps := maps.Clone(props)
+	for _, field := range []string{"ca", "cert", "key", "servername"} {
+		securityProps[field] = false
+	}
 	return map[string]any{
-		"type": "object", "properties": props, "required": []string{"ca", "cert", "key"},
+		"type": "object", "properties": props, "oneOf": []map[string]any{
+			{"required": []string{"credentialService"}, "properties": map[string]any{"ca": false, "cert": false, "key": false, "security": false}}, {"required": []string{"ca", "cert", "key"}, "properties": map[string]any{"security": false}},
+			{"required": []string{"security"}, "properties": securityProps, "additionalProperties": false},
+		},
 		"anyOf": []map[string]any{
 			{"required": []string{"port"}},
 			{"required": []string{"controlService"}},
@@ -167,4 +222,13 @@ func (s settings) patch(fields map[string]any, dial bool) (settings, error) {
 		}
 	}
 	return s, s.target.validate(dial)
+}
+
+func admissionSchema() map[string]any {
+	text := map[string]any{"type": "string", "minLength": 1}
+	admissionFields := map[string]any{"mode": map[string]any{"enum": []string{"open", "invite", "enroll"}}}
+	for _, key := range []string{"audience", "grantDir", "proofFile", "issuerCert", "issuerKey", "enrollmentKey", "certificateOut"} {
+		admissionFields[key] = text
+	}
+	return map[string]any{"type": "object", "required": []string{"mode"}, "properties": admissionFields, "additionalProperties": false}
 }

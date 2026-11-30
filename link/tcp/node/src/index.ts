@@ -1,1 +1,1 @@
-export { default } from './dial.ts'
+export { default, createTcpDial } from './dial.ts'

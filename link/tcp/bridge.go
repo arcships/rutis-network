@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"sync"
+
+	"github.com/arcships/rutis-network/link/lifecycle"
 )
 
 const maxFrame = 16 << 20
@@ -86,6 +88,9 @@ func receiveFrames(ctx context.Context, conn net.Conn, near Near) error {
 		if err != nil {
 			return err
 		}
+		if err := lifecycle.Check(ctx); err != nil {
+			return err
+		}
 		if err := near.Receive(ctx, body); err != nil {
 			return err
 		}
@@ -116,7 +121,9 @@ func OpenManaged(parent, row context.Context, conn net.Conn, sessions Sessions) 
 			err = errConcurrent
 		} else {
 			defer writer.Unlock()
-			err = writeFrame(conn, body)
+			if err = lifecycle.Check(ctx); err == nil {
+				err = writeFrame(conn, body)
+			}
 		}
 		if err != nil {
 			cancel(err)
@@ -133,7 +140,7 @@ func OpenManaged(parent, row context.Context, conn net.Conn, sessions Sessions) 
 	}
 	// Opening mounts a child on the host. Keep the reply even if the transport
 	// stops in flight so that the child still receives its terminal End.
-	if err := ctx.Err(); err != nil {
+	if err := lifecycle.Check(ctx); err != nil {
 		cancel(err)
 		finish()
 		return nil, err

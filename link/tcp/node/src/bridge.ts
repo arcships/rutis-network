@@ -52,7 +52,7 @@ async function* readMessages(socket: Socket) {
 }
 
 /** Resolves after open(far). Observe done for read, write or framing failures. */
-export async function openTcp(socket: Socket, sessions: Sessions) {
+export async function openTcp(socket: Socket, sessions: Sessions, signal?: AbortSignal) {
   let near: Awaited<ReturnType<Sessions['open']>> | undefined
   let ending: Promise<void> | undefined
   let sessionClosed = false
@@ -80,6 +80,7 @@ export async function openTcp(socket: Socket, sessions: Sessions) {
 
   async function send(message: Uint8Array) {
     try {
+      signal?.throwIfAborted()
       checkLength(message.byteLength)
       // rutis awaits each far.send before calling the next one.
       if (writing) throw framingError('concurrent-send', 'Overlapping TCP sends')
@@ -101,6 +102,7 @@ export async function openTcp(socket: Socket, sessions: Sessions) {
 
   try {
     if (socket.destroyed) throw framingError('connection-closed', 'TCP connection closed before open')
+    signal?.throwIfAborted()
     near = await sessions.open({
       send,
       close() {
@@ -115,7 +117,10 @@ export async function openTcp(socket: Socket, sessions: Sessions) {
 
   async function read(target: NonNullable<typeof near>) {
     try {
-      for await (const message of readMessages(socket)) await target.receive(message)
+      for await (const message of readMessages(socket)) {
+        signal?.throwIfAborted()
+        await target.receive(message)
+      }
     } catch (error) {
       // Destroying a socket during unload can interrupt its async iterator.
       if (!sessionClosed) remember(error as Error)
