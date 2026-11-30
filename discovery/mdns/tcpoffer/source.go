@@ -1,4 +1,4 @@
-// Package tcpoffer maps rutis.tcp/v1 descriptions to the managed Go TCP connector.
+// Package tcpoffer maps locally compatible rutis.tcp descriptions to the managed Go TCP connector.
 package tcpoffer
 
 import (
@@ -14,9 +14,10 @@ import (
 const kind = "rutis.tcp"
 
 type parameters struct {
-	Host       string `json:"host"`
-	Port       uint16 `json:"port"`
-	ServerName string `json:"serverName,omitempty"`
+	SecurityMode string `json:"securityMode,omitempty"`
+	Host         string `json:"host"`
+	Port         uint16 `json:"port"`
+	ServerName   string `json:"serverName,omitempty"`
 }
 
 type sourceConfig struct {
@@ -27,10 +28,12 @@ type sourceConfig struct {
 }
 
 type tcpStatus struct {
-	Cursor       string `json:"cursor"`
-	Role         string `json:"role"`
-	Phase        string `json:"phase"`
-	LocalAddress string `json:"localAddress"`
+	SecurityMode  string `json:"securityMode"`
+	AdmissionMode string `json:"admissionMode"`
+	Cursor        string `json:"cursor"`
+	Role          string `json:"role"`
+	Phase         string `json:"phase"`
+	LocalAddress  string `json:"localAddress"`
 }
 
 type source struct {
@@ -55,11 +58,24 @@ func (s *source) describe(status tcpStatus, err error) (mdns.SourceSnapshot, err
 			return mdns.SourceSnapshot{}, errors.New("listener has no bound endpoint")
 		}
 		// Copy only peer-facing fields. A forwarder supplies its own readiness and endpoint.
-		params, err := json.Marshal(parameters{ep.Addr().String(), ep.Port(), s.cfg.ServerName})
+		version := 1
+		offer := parameters{Host: ep.Addr().String(), Port: ep.Port(), ServerName: s.cfg.ServerName}
+		switch {
+		case status.AdmissionMode != "":
+			return state, nil
+		case status.SecurityMode == "plain":
+			version = 2
+			offer.SecurityMode = "plain"
+			offer.ServerName = ""
+		case status.SecurityMode == "mtls", status.SecurityMode == "": // v1 listeners predate the securityMode field.
+		default:
+			return state, nil
+		}
+		params, err := json.Marshal(offer)
 		if err != nil {
 			return state, err
 		}
-		state.Offers = append(state.Offers, mdns.Description{ID: s.cfg.ID, Kind: kind, Version: 1, Params: params})
+		state.Offers = append(state.Offers, mdns.Description{ID: s.cfg.ID, Kind: kind, Version: version, Params: params})
 	}
 	return state, nil
 }

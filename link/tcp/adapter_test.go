@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"io"
 	"math/big"
 	"net"
@@ -75,6 +78,17 @@ func TestListenerDeniesMissingClientCertificateBeforeOpen(t *testing.T) {
 	}
 }
 
+func TestPlainRequiresExplicitPolicy(t *testing.T) {
+	for _, cfg := range []config{{}, {Security: &SecurityPolicy{Mode: "plain", Pin: &ServerPin{}}}, {Security: &SecurityPolicy{Mode: "tls"}}, {CA: "ca", Security: &SecurityPolicy{Mode: "plain"}}} {
+		if cfg.validateSecurity(true) == nil {
+			t.Fatal("accepted ambiguous TCP security mode")
+		}
+	}
+	if err := (config{Security: &SecurityPolicy{Mode: "plain"}}).validateSecurity(true); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRetryPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
@@ -103,6 +117,46 @@ func (l countedListener) Accept() (net.Conn, error) {
 		l.accepted <- struct{}{}
 	}
 	return conn, err
+}
+
+func TestPlainListenerBoundsActiveSessions(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	opened := make(chan struct{}, 2)
+	c := newControl(t.Context(), config{Security: &SecurityPolicy{Mode: "plain"}}, Sessions{Open: func(context.Context, Far) (Near, error) {
+		opened <- struct{}{}
+		return Near{End: func(context.Context, CloseReason) error { return nil }}, nil
+	}}, false, settings{})
+	stopped := make(chan struct{})
+	go func() { c.accept(ctx, ln, nil, 1); close(stopped) }()
+	defer func() { cancel(); <-stopped }()
+	open := func() net.Conn {
+		conn, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	open()
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first socket did not attach")
+	}
+	extra := open()
+	extra.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err = extra.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("busy socket: %v", err)
+	}
+	select {
+	case <-opened:
+		t.Fatal("busy listener opened another session")
+	default:
+	}
 }
 
 func TestListenerBoundsPendingHandshakesOnly(t *testing.T) {
@@ -163,5 +217,49 @@ func TestListenerBoundsPendingHandshakesOnly(t *testing.T) {
 	third.SetReadDeadline(time.Now().Add(time.Second))
 	if _, err := third.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 		t.Fatalf("pending socket: %v", err)
+	}
+}
+
+func TestDialChecksServerGrantBeforeInvitationOrEnrollment(t *testing.T) {
+	server, client := testTLSConfigs(t)
+	server.NextProtos = []string{admissionALPN}
+	client.NextProtos = server.NextProtos
+	left, right := net.Pipe()
+	defer left.Close()
+	defer right.Close()
+	tlsClient := tls.Client(left, client)
+	done := make(chan error, 1)
+	go func() { done <- tls.Server(right, server).HandshakeContext(t.Context()) }()
+	if err := tlsClient.HandshakeContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	row := lifecycle.New()
+	state, _ := row.Control().WaitEvents(t.Context(), lifecycle.Cursor{})
+	sum := sha256.Sum256(tlsClient.ConnectionState().PeerCertificates[0].RawSubjectPublicKeyInfo)
+	if _, err := row.Control().Revoke(t.Context(), state.Cursor.Instance, fmt.Sprintf("spki:%x", sum), state.Revision); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"invite", "enroll"} {
+		a := row.Begin(t.Context())
+		cfg := config{Admission: &AdmissionPolicy{Mode: mode, ProofFile: "missing"}}
+		if err := cfg.confirm(a, a, tlsClient, true); !errors.Is(err, lifecycle.ErrRevoked) {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		a.Finish("done")
+	}
+}
+func TestEncryptionOnlyNeverAcceptsAcknowledgedAdmission(t *testing.T) {
+	p := &SecurityPolicy{Mode: "tls", VerifyServer: "none"}
+	for _, mode := range []string{"open", "invite", "enroll"} {
+		if err := (config{Security: p, Admission: &AdmissionPolicy{Mode: mode}}).validateSecurity(true); err == nil {
+			t.Fatal(mode)
+		}
+	}
+	s := (snapshot{Phase: "connected", SecurityMode: "tls", Role: "dial"}).clone(config{Security: p})
+	if s.PeerAuth != "none" || s.Protection != "tls" {
+		t.Fatal(s)
 	}
 }

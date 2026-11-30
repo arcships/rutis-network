@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,10 +12,12 @@ import (
 
 // Only the exported methods of control are published by the Go SDK.
 type control struct {
-	row      context.Context
-	config   config
-	sessions Sessions
-	dial     bool
+	credentials func(context.Context, string) (tlsMaterial, error)
+	life        *lifecycle.Row
+	row         context.Context
+	config      config
+	sessions    Sessions
+	dial        bool
 
 	// Serialize lifecycle changes through cancellation and worker exit.
 	// Network callbacks take only mu, so a command can wait for them here.
@@ -30,6 +33,10 @@ type control struct {
 }
 
 type snapshot struct {
+	AdmissionMode string   `json:"admissionMode,omitempty"`
+	SecurityMode  string   `json:"securityMode"`
+	Protection    string   `json:"protection,omitempty"`
+	PeerAuth      string   `json:"peerAuth,omitempty"`
 	Cursor        string   `json:"cursor"`
 	Role          string   `json:"role"`
 	Desired       string   `json:"desired"`
@@ -54,9 +61,13 @@ func newControl(row context.Context, cfg config, sessions Sessions, dial bool, o
 		role = "dial"
 	}
 	c := &control{
-		row: row, config: cfg, sessions: sessions, dial: dial,
+		life: lifecycle.New(), row: row, config: cfg, sessions: sessions, dial: dial,
 		instance: rand.Text(), changed: make(chan struct{}),
 		state: snapshot{Role: role, Desired: "stopped", Phase: "idle", Config: options},
+	}
+	c.state.SecurityMode = "mtls"
+	if cfg.Security != nil {
+		c.state.SecurityMode = cfg.Security.Mode
 	}
 	c.notify()
 	return c
@@ -87,7 +98,23 @@ func (c *control) phase(name string) {
 	})
 }
 
-func (s snapshot) clone() snapshot {
+func (s snapshot) clone(cfg config) snapshot {
+	if cfg.Admission != nil {
+		s.AdmissionMode = cfg.Admission.Mode
+	}
+	if s.Phase == "connected" || s.Connections > 0 {
+		switch s.SecurityMode {
+		case "plain":
+			s.Protection, s.PeerAuth = "none", "none"
+		case "tls":
+			s.Protection, s.PeerAuth = "tls", "none"
+			if s.Role == "dial" && cfg.Security != nil && cfg.Security.Pin != nil {
+				s.PeerAuth = "server-pin"
+			}
+		case "mtls":
+			s.Protection, s.PeerAuth = "tls", "certificate"
+		}
+	}
 	if s.Config.Port != nil {
 		port := *s.Config.Port
 		s.Config.Port = &port
@@ -98,7 +125,7 @@ func (s snapshot) clone() snapshot {
 func (c *control) snapshot() snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.state.clone()
+	return c.state.clone(c.config)
 }
 
 func (c *control) Status() (snapshot, error) {
@@ -116,7 +143,7 @@ func (c *control) WaitForChange(ctx context.Context, cursor string) (snapshot, e
 	current, changed := c.state, c.changed
 	c.mu.Unlock()
 	if cursor != current.Cursor {
-		return current.clone(), nil
+		return current.clone(c.config), nil
 	}
 	select {
 	case <-ctx.Done():
@@ -146,7 +173,7 @@ func (c *control) launch(options settings) {
 		phase = "dialing"
 	}
 	c.update(func(s *snapshot) {
-		*s = snapshot{Role: s.Role, Desired: "running", Phase: phase, Config: options}
+		*s = snapshot{SecurityMode: s.SecurityMode, Role: s.Role, Desired: "running", Phase: phase, Config: options}
 	})
 	go func() {
 		defer close(done)
@@ -224,6 +251,9 @@ func (c *control) Configure(patch map[string]any) error {
 	}
 	old := c.snapshot()
 	next, err := old.Config.patch(patch, c.dial)
+	if err == nil && c.config.Security != nil && next.ServerName != "" {
+		return errors.New("servername override requires legacy mTLS")
+	}
 	if err != nil {
 		return err
 	}
@@ -233,7 +263,7 @@ func (c *control) Configure(patch map[string]any) error {
 			c.launch(next)
 		} else {
 			c.update(func(s *snapshot) {
-				*s = snapshot{Role: s.Role, Desired: s.Desired, Phase: s.Phase, Config: next}
+				*s = snapshot{SecurityMode: s.SecurityMode, Role: s.Role, Desired: s.Desired, Phase: s.Phase, Config: next}
 			})
 		}
 		return nil

@@ -14,11 +14,12 @@ import (
 )
 
 type dialConfig struct {
-	ID         string   `json:"id"`
-	Discovery  string   `json:"discovery"`
-	Dialer     string   `json:"dialer"`
-	ServerName string   `json:"serverName"`
-	AllowCIDRs []string `json:"allowCIDRs"`
+	SecurityMode string   `json:"securityMode,omitempty"`
+	ID           string   `json:"id"`
+	Discovery    string   `json:"discovery"`
+	Dialer       string   `json:"dialer"`
+	ServerName   string   `json:"serverName"`
+	AllowCIDRs   []string `json:"allowCIDRs"`
 }
 type dialControl struct {
 	Status    func(context.Context) (tcpStatus, error)
@@ -32,11 +33,15 @@ type observations struct {
 }
 
 func (cfg dialConfig) target(candidates []mdns.Candidate, allowed []netip.Prefix, now time.Time) (netip.AddrPort, bool) {
+	version := 1
+	if cfg.SecurityMode == "plain" {
+		version = 2
+	}
 	var target netip.AddrPort
 	matches := 0
 	for _, c := range candidates {
 		d := c.Description
-		if d == nil || d.ID != cfg.ID || d.Kind != kind || d.Version != 1 {
+		if d == nil || d.ID != cfg.ID || d.Kind != kind || d.Version != version {
 			continue
 		}
 		expiry, err := time.Parse(time.RFC3339Nano, c.ExpiresAt)
@@ -45,7 +50,7 @@ func (cfg dialConfig) target(candidates []mdns.Candidate, allowed []netip.Prefix
 		}
 		matches++
 		var p parameters
-		if json.Unmarshal(d.Params, &p) != nil || p.Port == 0 || p.ServerName != "" && p.ServerName != cfg.ServerName {
+		if json.Unmarshal(d.Params, &p) != nil || p.Port == 0 || (version == 2 && (p.SecurityMode != "plain" || p.ServerName != "")) || (version == 1 && p.SecurityMode != "") || p.ServerName != "" && p.ServerName != cfg.ServerName {
 			continue
 		}
 		ip, err := netip.ParseAddr(p.Host)
@@ -78,6 +83,10 @@ func (cfg dialConfig) watch(ctx context.Context, obs observations, dial dialCont
 	if status.Role != "dial" {
 		return errors.New("expected a dedicated TCP dial control")
 	}
+	if status.AdmissionMode != "" || (cfg.SecurityMode == "plain" && status.SecurityMode != "plain") ||
+		(cfg.SecurityMode != "plain" && status.SecurityMode != "" && status.SecurityMode != "mtls") {
+		return errors.New("discovery policy does not match TCP dialer")
+	}
 	// The configured dialer belongs to this row. Stop it on loss of its unique offer or the row.
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -98,7 +107,11 @@ func (cfg dialConfig) watch(ctx context.Context, obs observations, dial dialCont
 				active = netip.AddrPort{}
 			case ok && target != active:
 				// Write only this connector's public endpoint fields and the locally expected TLS identity.
-				err = dial.Configure(ctx, map[string]any{"host": target.Addr().String(), "port": target.Port(), "servername": cfg.ServerName})
+				patch := map[string]any{"host": target.Addr().String(), "port": target.Port()}
+				if cfg.SecurityMode != "plain" {
+					patch["servername"] = cfg.ServerName
+				}
+				err = dial.Configure(ctx, patch)
 				if err == nil {
 					err = dial.Start(ctx)
 				}
@@ -127,7 +140,12 @@ func (cfg dialConfig) watch(ctx context.Context, obs observations, dial dialCont
 }
 
 func dialSchema() map[string]any {
-	s := schema([]string{"id", "discovery", "dialer", "serverName", "allowCIDRs"})
+	s := schema([]string{"id", "discovery", "dialer", "allowCIDRs"}, "serverName", "securityMode")
+	s["properties"].(map[string]any)["securityMode"] = map[string]any{"enum": []string{"plain", "mtls"}}
+	s["oneOf"] = []map[string]any{
+		{"required": []string{"serverName"}, "properties": map[string]any{"securityMode": map[string]any{"const": "mtls"}}},
+		{"required": []string{"securityMode"}, "properties": map[string]any{"serverName": false, "securityMode": map[string]any{"const": "plain"}}},
+	}
 	s["properties"].(map[string]any)["allowCIDRs"] = map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"}}
 	return s
 }
@@ -135,8 +153,8 @@ func dialSchema() map[string]any {
 var Dial = rutis.Define(rutis.Plugin[dialConfig]{
 	Name: "tcp-offer-dial", Schema: dialSchema(),
 	Apply: func(row *rutis.Ctx, cfg dialConfig) error {
-		if cfg.ServerName == "" || len(cfg.AllowCIDRs) == 0 {
-			return errors.New("expected TLS serverName and allowed dial ranges are required")
+		if (cfg.SecurityMode == "plain") != (cfg.ServerName == "") || len(cfg.AllowCIDRs) == 0 || (cfg.SecurityMode != "" && cfg.SecurityMode != "plain" && cfg.SecurityMode != "mtls") {
+			return errors.New("invalid local discovery mode, serverName or allowed ranges")
 		}
 		var allowed []netip.Prefix
 		for _, s := range cfg.AllowCIDRs {

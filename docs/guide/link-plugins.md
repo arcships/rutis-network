@@ -2,7 +2,7 @@
 
 [English](link-plugins.en.md)
 
-当前 TCP 插件使用 mTLS。显式裸 TCP 的双端配置、外层隧道的信任边界，以及各适配器的认证和轮换方案见[九种连接插件的 #47 设计提案](../design/47-link-admission.md)。
+TCP 的默认策略为 mTLS。显式裸 TCP 的双端配置、外层隧道的信任边界，以及各适配器的认证和轮换方案见[九种连接插件的 #47 设计提案](../design/47-link-admission.md)。
 
 插件和示例固定使用 rutis 0.23.0（会话协议 5、插件 API 3）。两端宿主和各语言运行时需要一起升级，使用协议 4 的端点会在握手时被拒绝。[版本迁移](https://github.com/arcships/rutis/blob/v0.23.0/docs/migration-0.23.md)
 
@@ -95,6 +95,14 @@ GOWORK=off GOBIN="$PWD/plugins/go" go install github.com/arcships/rutis-network/
 托管拨号默认自动连接并重试。运行中改址会结束旧连接，再尝试新目标，显式停止后改址则等待下次启动。重载后使用部署配置。同一插件可通过 `rutis/loader` 挂载实例，由单独的 `go:link-tcp-attach` 行在管理插件启动或重启时交付已有连接的句柄。若要将 `wire:<plugin>` 行迁到另一端，先等待 TCP 行卸载，再以同一行 ID 创建新连接。[宿主配置、动态挂载与控制接口](../design/06-link-tcp-integration.md)
 
 ## TCP 字节流 bridge
+
+Go 和 Node 均可配置 `admission.mode` 为 `open`、`invite` 或 `enroll`。两端必须显式启用 `rutis-admit/1`；首次连接使用独立分发的服务端 pin。监听端的 `grantDir` 为签发方私有目录，`audience` 对应本监听入口。将高熵 proof 的 SHA-256 小写十六进制摘要作为文件名 `<摘要>.json`，内容包含 `id`、`audience`、`operation` 和 RFC3339 `expiresAt`，可选 `onlineUntil`。客户端 `proofFile` 保存原始字节。监听端在回复前原子写入 `<摘要>.spent`；同一签发方的监听进程共享支持硬链接和持久写入的目录。
+
+签发端配置 `issuerCert`、`issuerKey`。注册客户端配置独立的 `issuerCert`、本地 `enrollmentKey` 和新的 `certificateOut` 路径。Node 注册需要 OpenSSL；成功后用新证书连接配置了相同 `grantDir`、`audience` 和 `open` 的 mTLS 行。永久撤销可删除对应授权文件，并向在线的行推送同一 `id`。Go 的 `credentialService.acquire(role)` 可返回内存中的 `{ca, cert, key}` PEM 字节。Node 的同进程 `credentialService.acquire(host, signal)` 使用同一结构，`lifecycleReceiver.attach(control)` 接收控制对象。匿名连接可用句柄关闭。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
+
+需要仅加密的 TLS 连接时，在拨号行显式设置 `"security":{"mode":"tls","verifyServer":"none"}`。该模式直接使用会话帧；邀请和注册要求验证服务端。mDNS 将裸 TCP 监听发布为 `rutis.tcp/v2`。使用时在发现配置中启用版本 2，将 offer 拨号适配器的 `securityMode` 设为 `plain`，省略 `serverName`，并绑定到裸 TCP 拨号行。版本 1 继续表示原有 mTLS。
+
+Go 监听端的 `bindHost` 接受 IP 地址，默认回环。若允许所有可达客户端接入，在 Go 或 Node 拨号行和 Go 监听行都配置 `"security":{"mode":"plain"}` 与端口。Go 控制状态返回 `securityMode`。首次连接若已有可信服务端指纹，监听端配置 `"security":{"mode":"tls","clientAuth":"none","cert":"server.pem","key":"server.key"}`，拨号端配置 `"security":{"mode":"tls","pin":{"algorithm":"sha256-spki","hex":"<受信十六进制摘要>"}}`。此 TLS 1.3 监听端接受匿名客户端。两个拨号端也支持 Dim 的 `dim-ed25519-sha256-160` 指纹，pin 不符停止拨号。裸 TCP 段传输明文且无对端认证，管理服务应放在本地 isolate，只向匿名会话导出所需服务。原有 mTLS 行省略 `security` 并提供 `ca`、`cert`、`key`。
 
 监听宿主采用相同的运行时配置，行名使用 `go:link-tcp-listen`。配置服务端证书、私钥和专用于获准客户端的 CA。监听端绑定 IPv4 回环，拨号端可用 `host` 指向 DNS、IPv4 或 IPv6 地址。监听端口填 0 时由系统选择，启动后输出 `link/tcp listening 127.0.0.1:<port>`。每个通过准入的客户端独立挂载会话。卸载行会关闭监听器、进行中的 TLS 握手和已接入的连接。[Go 适配器](../../link/tcp/adapter.go) · [Go bridge](../../link/tcp/bridge.go)
 
