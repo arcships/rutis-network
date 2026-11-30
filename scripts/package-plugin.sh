@@ -105,4 +105,20 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; d
   # Bound disk use for large dependency trees such as tsnet across five targets.
   rm -rf "$bundle" "$GOCACHE"
 done
+if [[ $module == link/rcp ]]; then
+  mobile="$work/mobile"
+  kotlin="$repo/link/rcp/kotlin"
+  mkdir -p "$mobile/prebuilt/android" "$mobile/prebuilt/jvm"
+  git -C "$repo" archive HEAD:link/rcp -- kotlin swift swift-host testdata/wire-v1.json \
+    README.md README.zh-CN.md wire.md wire.zh-CN.md | tar -xf - -C "$mobile"
+  cp "$repo/LICENSE" "$mobile/"
+  cp "$kotlin/build/libs/rutis-rcp.jar" "$mobile/prebuilt/jvm/"
+  cp "$kotlin/host/build/libs/host.jar" "$mobile/prebuilt/jvm/rutis-rcp-host.jar"
+  cp "$kotlin/android/build/outputs/aar/android-release.aar" "$mobile/prebuilt/android/rutis-rcp.aar"
+  cp "$kotlin/android-host/build/outputs/aar/android-host-release.aar" "$mobile/prebuilt/android/rutis-rcp-host.aar"
+  archive="link-rcp-$version-mobile.tar.gz"
+  (cd "$mobile" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -- *) \
+    | gzip -n > "$output/$archive"
+  archives+=("$archive")
+fi
 (cd "$output" && sha256sum "${archives[@]}" > SHA256SUMS)

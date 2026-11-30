@@ -11,6 +11,7 @@ on:
       - 'link/libp2p/v*'
       - 'link/webrtc/v*'
       - 'link/websocket/v*'
+      - 'link/rcp/v*'
       - 'discovery/mdns/v*'
       - 'group/peer/v*'
 
@@ -55,6 +56,23 @@ jobs:
           npm version "${GITHUB_REF_NAME##*/}" --no-git-tag-version --allow-same-version --ignore-scripts
           filename=$(npm pack --json --pack-destination "$RUNNER_TEMP" | jq -er '.[0].filename')
           echo "filename=$filename" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        if: startsWith(github.ref_name, 'link/rcp/')
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check out the rutis SDK for the mobile host adapters
+        if: startsWith(github.ref_name, 'link/rcp/')
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: arcships/rutis
+          ref: be6dc10ff2fb5130158d471e5ae9ac1740136fab # v0.25.0
+          path: .sdk/rutis
+          persist-credentials: false
+      - name: Build the RCP JVM and Android libraries
+        if: startsWith(github.ref_name, 'link/rcp/')
+        working-directory: link/rcp/kotlin
+        run: ./gradlew -Pandroid=true -PrutisSdk="$GITHUB_WORKSPACE/.sdk/rutis" :jar :host:jar :android:assembleRelease :android-host:assembleRelease
       - name: Cross-compile and archive the plugin
         run: scripts/package-plugin.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/assets"
       - name: Verify and stage the browser tarball
@@ -117,6 +135,8 @@ jobs:
               notes+=" DNS-SD publishing and interface-bound description HTTP require macOS or Linux. Linux publishing also requires Avahi and its DNS-SD compatibility library."
             elif [[ ${GITHUB_REF_NAME%/*} == link/webrtc ]]; then
               notes+=" Browser projects can install the separate .tgz with npm install."
+            elif [[ ${GITHUB_REF_NAME%/*} == link/rcp ]]; then
+              notes+=" The mobile archive includes the JVM JARs, Android AARs, Gradle sources and both local Swift packages. With rutis 0.25.0, Kotlin and Swift hosts connect to each other but cannot complete application RPCs (arcships/rutis#1468)."
             elif [[ ${GITHUB_REF_NAME%/*} == link/grpc ]]; then
               notes+=" The bin/ directory contains the standalone grpc-cloud directory and relay executable."
             fi

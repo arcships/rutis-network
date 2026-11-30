@@ -3,8 +3,8 @@ module github.com/arcships/rutis-network/link/tailscale
 go 1.27.4
 
 require (
-	github.com/arcships/rutis-network/link/lifecycle v0.0.0-20261130001334-9cf417d2e4d2
-	github.com/arcships/rutis-network/link/tcp v0.1.2-0.20261130003513-89d513049133
+	github.com/arcships/rutis-network/link/lifecycle v0.1.0
+	github.com/arcships/rutis-network/link/tcp v0.2.0
 	github.com/arcships/rutis/go/rutis v0.23.0
 	tailscale.com v1.106.1
 )
@@ -106,5 +106,3 @@ require (
 	gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e // indirect
 	honnef.co/go/tools v0.8.1 // indirect
 )
-
-replace github.com/arcships/rutis-network/link/lifecycle => ../lifecycle

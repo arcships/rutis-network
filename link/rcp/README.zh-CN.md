@@ -6,6 +6,10 @@
 
 Go 拨号端会退避等待尚未挂载的 `credentialFile`。文件已存在但凭据无效时，按凭据拒绝处理。Go 凭据服务暂时不可用时可以直接返回 `rcp.ErrProviderUnavailable`。跨插件进程传递时，返回给 RPC 的最外层错误应携带 `credential-provider-unavailable` 错误码。
 
+## 发布包
+
+Go 宿主按操作系统和 CPU 架构选择插件压缩包。独立的移动端压缩包包含 `swift/` 和 `swift-host/` 两个本地 Swift 包、`kotlin/` 中的 Gradle 项目，以及 `prebuilt/jvm/` 中的 JAR 和 `prebuilt/android/` 中的 AAR。每个平台均提供传输库和宿主适配库，Gradle 项目列出了二进制所需的依赖。下载后用同一版本的 `SHA256SUMS` 校验。SDK 和平台要求见下文 Android 和 iOS 一节。
+
 ## 配置
 
 在本目录运行 `go build -o /path/to/project/plugins/go/link-rcp ./cmd/link-rcp`。宿主项目的 `rutis.json` 配置如下。

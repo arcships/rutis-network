@@ -5,13 +5,21 @@ cd -P "$1"
 shift
 echo "[$PWD] $*"
 
-# Test consumers against the checked-out bridge in a temporary workspace.
+# Test consumers with their checked-out sibling libraries. Published modules use
+# the released versions in go.mod when installed outside this repository.
 export GOWORK=off
-if grep -q 'github.com/arcships/rutis-network/link/tcp[[:space:]]' go.mod; then
-    module=$PWD
+use_checkout() {
+    set -- "$PWD"
+    for dep in discovery/mdns link/lifecycle link/tcp; do
+        if grep -F "github.com/arcships/rutis-network/$dep " go.mod >/dev/null; then
+            set -- "$@" "$repo/$dep"
+        fi
+    done
+    [ "$#" -gt 1 ] || return 0
     workspace=$(mktemp -d)
     trap 'rm -r "$workspace"' EXIT
-    (cd "$workspace" && go work init "$module" "$repo/link/tcp")
+    (cd "$workspace" && go work init "$@")
     export GOWORK="$workspace/go.work"
-fi
+}
+use_checkout
 "$@"
