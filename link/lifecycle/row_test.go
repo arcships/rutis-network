@@ -79,3 +79,22 @@ func TestCursorGapsAndAnonymousClose(t *testing.T) {
 		t.Fatal(last)
 	}
 }
+
+func TestCancelledChildCannotDeliverOrAttach(t *testing.T) {
+	r := New()
+	a, err := Start(context.Background(), r, "device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Finish("closed")
+	child, cancel := context.WithCancel(a)
+	cancel()
+	for _, check := range []func(context.Context) error{Check, Attached} {
+		if err := check(child); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled child: %v", err)
+		}
+	}
+	if err := a.Attached(); err != nil {
+		t.Fatalf("parent changed: %v", err)
+	}
+}
