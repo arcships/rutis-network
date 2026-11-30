@@ -63,6 +63,16 @@ func TestScopedBearerRevokeAndLostUpgrade(t *testing.T) {
 		t.Fatal("replay", err)
 	}
 	resp.Body.Close()
+	history, err := r.Control().WaitEvents(ctx, snap.Cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range history.Events {
+		if e.Stage == "ended" && e.Reason == "admission-denied" {
+			return
+		}
+	}
+	t.Fatalf("rejected redemption missing from history: %+v", history.Events)
 }
 
 func TestDialResumesAfterReauthorizationAndTemporaryProviderFailure(t *testing.T) {

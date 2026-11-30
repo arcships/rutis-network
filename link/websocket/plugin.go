@@ -171,7 +171,7 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		life = lifecycle.New()
 	}
 	a := life.Begin(l.ctx)
-	defer a.Finish("closed")
+	defer a.Finish("admission-denied")
 	var grant string
 	var until time.Time
 	if !l.anonymous {
@@ -209,10 +209,11 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	upgrade := websocket.Upgrader{Subprotocols: []string{protocol}, HandshakeTimeout: 5 * time.Second}
 	conn, err := upgrade.Upgrade(w, r, nil)
-	if err == nil {
-		err = serveSession(a, l.row, conn, l.sessions, l.pingInterval)
-		a.Complete(err)
+	if err != nil {
+		a.Finish("upgrade-failed")
+		return
 	}
+	a.Complete(serveSession(a, l.row, conn, l.sessions, l.pingInterval))
 }
 
 var Listen = rutis.Define(rutis.Plugin[config]{
