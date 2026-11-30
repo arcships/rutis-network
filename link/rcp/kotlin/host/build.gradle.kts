@@ -4,7 +4,11 @@ plugins {
     id("com.google.devtools.ksp") version "2.2.21-2.0.4"
 }
 
-kotlin { jvmToolchain(17) }
+kotlin {
+    jvmToolchain(17)
+    val mode = if (providers.gradleProperty("rcpCandidate").orNull == "true") "candidate" else "baseline"
+    sourceSets.test { kotlin.srcDirs("src/interop/kotlin", "src/$mode/kotlin") }
+}
 dependencies {
     api(project(":"))
     api("io.github.arcships:rutis:0.25.0")
@@ -21,4 +25,8 @@ tasks.test { useJUnitPlatform() }
 tasks.register("interopClasspath") {
     dependsOn(tasks.testClasses)
     doLast { println(sourceSets.test.get().runtimeClasspath.asPath) }
+}
+
+tasks.register("interopSdkDir") {
+    doLast { println(gradle.includedBuild("rutis").projectDir) }
 }

@@ -87,3 +87,7 @@ integration-rcp-mobile:
 .PHONY: integration-rcp-host-matrix
 integration-rcp-host-matrix:
 	sh scripts/test-rcp-host-matrix.sh
+
+.PHONY: integration-rcp-candidate
+integration-rcp-candidate:
+	sh scripts/test-rcp-candidate.sh

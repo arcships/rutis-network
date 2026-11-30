@@ -31,6 +31,7 @@ final class InteropTests: XCTestCase {
         let f = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         let dir = URL(fileURLWithPath: f.readyFile)
         let attempts = Attempts()
+        let cleanups = Attempts()
         let grant = RCPGrant(address: f.address, role: f.role == "client" ? .client : .daemon,
                              privateKey: f.privateKey, peerKey: f.peerKey, binding: f.binding,
                              expiresAt: Date(timeIntervalSinceNow: 300))
@@ -40,11 +41,15 @@ final class InteropTests: XCTestCase {
         let (unloaded, cleanup) = AsyncStream<Void>.makeStream()
         let plugin = Rutis.define(Plugin(name: "probe", optional: [f.peer]) { ctx in
             ctx.provide("swift", HostProbe())
-            ctx.effect { cleanup.finish() }
+            ctx.effect { cleanups.add(); cleanup.finish() }
             context.yield(ctx)
             try Data("ok".utf8).write(to: dir.appendingPathComponent("swift.installed"))
         })
+#if RCP_CANDIDATE
+        let app = try RutisApp(plugins: [plugin], link: link, id: "swift", servicesOnly: f.peer != "go")
+#else
         let app = try RutisApp(plugins: [plugin], link: link, id: "swift")
+#endif
         try await app.start()
         do {
             for await state in app.states { if case .connected = state { break } }
@@ -80,6 +85,7 @@ final class InteropTests: XCTestCase {
         } catch { await app.stop(); throw error }
         await app.stop()
         for await _ in unloaded {}
+        XCTAssertEqual(cleanups.count, 1)
         XCTAssertEqual(attempts.count, 1)
     }
 }

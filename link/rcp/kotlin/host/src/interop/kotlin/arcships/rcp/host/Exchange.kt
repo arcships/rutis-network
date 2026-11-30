@@ -1,0 +1,104 @@
+package arcships.rcp.host
+
+import arcships.rcp.*
+import arcships.rutis.*
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.*
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.*
+import io.ktor.websocket.*
+import java.io.File
+import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.*
+
+@RutisService
+class HostProbe {
+    private val calls = AtomicInteger()
+    fun reflect(value: String): String { calls.incrementAndGet(); return value }
+    fun count(): Int = calls.get()
+}
+
+@RutisClient
+interface ProbeClient {
+    suspend fun reflect(value: String): String
+    suspend fun count(): Int
+}
+
+internal suspend fun exchange(config: JsonObject, dir: File) {
+    fun field(key: String) = config.getValue(key).jsonPrimitive.content
+    fun key(name: String) = Base64.getDecoder().decode(field(name))
+    val peer = field("peer")
+    val role = if (field("role") == "client") Role.CLIENT else Role.DAEMON
+    val grant = Grant(field("address"), role, key("privateKey"), key("peerKey"), key("binding"),
+        System.currentTimeMillis() + 300_000)
+    val attempts = AtomicInteger()
+    val cleanups = AtomicInteger()
+    val limits = Limits(1 shl 20, 10_000)
+    val row = RcpRow("host-test")
+    val accepted = CompletableDeferred<BinarySocket>()
+    val server = if (field("mode") == "listen") embeddedServer(CIO, host = "127.0.0.1", port = 0) {
+        install(WebSockets) { maxFrameSize = limits.maxMessage.toLong() + 33 }
+        routing { webSocket("/pair") {
+            val session = this
+            if (!accepted.complete(object : BinarySocket {
+                override fun setReadLimit(bytes: Int) { session.maxFrameSize = bytes.toLong() }
+                override suspend fun read() = (session.incoming.receive() as Frame.Binary).data
+                override suspend fun write(bytes: ByteArray) { session.send(Frame.Binary(true, bytes)); session.flush() }
+                override fun abort() { session.cancel() }
+            })) return@webSocket
+            awaitCancellation()
+        } }
+    }.start(wait = false) else null
+    val link = if (server != null) {
+        File(dir, "address").writeText("ws://127.0.0.1:" + server.engine.resolvedConnectors().single().port + "/pair")
+        RcpHostLink.accepting { open ->
+            attempts.incrementAndGet()
+            row.serve(accepted.await(), grant, limits, open)
+        }
+    } else RcpHostLink(limits, row) { attempts.incrementAndGet(); grant }
+    val installed = CompletableDeferred<Ctx>()
+    val unloaded = CompletableDeferred<Unit>()
+    val probe = Rutis.define<Rutis.NoConfig>(name = "probe", optional = listOf(peer)) { ctx, _ ->
+        ctx.provide("kotlin", HostProbe())
+        ctx.effect { cleanups.incrementAndGet(); unloaded.complete(Unit) }
+        File(dir, "kotlin.installed").writeText("ok")
+        installed.complete(ctx)
+    }
+    val app = probeApp(probe, link, peer)
+    try {
+        app.start()
+        withTimeout(150_000) {
+            app.state.first { it is RutisState.Connected }
+            File(dir, "kotlin.connected").writeText("ok")
+            if (peer != "go") while (!installed.isCompleted) {
+                if (File(dir, "stop").exists()) return@withTimeout
+                delay(25)
+            }
+            val ctx = installed.await()
+            var remote = ctx.get(peer, ProbeClient::class.java)
+            while (remote == null) { delay(25); remote = ctx.get(peer, ProbeClient::class.java) }
+            if (role == Role.DAEMON) while (!File(dir, "turn").exists()) delay(25)
+            val pattern = "visible-only-at-the-rutis-endpoints-kotlin/"
+            val size = 17 shl 20
+            val value = pattern.repeat(size / pattern.length + 1).take(size)
+            check(remote.reflect(value) == value)
+            check(remote.count() == 1)
+            check(attempts.get() == 1)
+            File(dir, "kotlin.done").writeText("ok")
+            while (!File(dir, "stop").exists()) delay(25)
+        }
+    } finally {
+        app.stop()
+        server?.stop(0, 1000)
+    }
+    if (installed.isCompleted) {
+        withTimeout(5000) { unloaded.await() }
+        check(cleanups.get() == 1)
+    }
+    withTimeout(12_000) { app.state.first { it is RutisState.Stopped } }
+    check(attempts.get() == 1)
+}

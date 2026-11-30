@@ -9,6 +9,8 @@ on:
       - 'Makefile'
       - 'scripts/test-rcp-mobile.sh'
       - 'scripts/test-rcp-host-matrix.sh'
+      - 'scripts/test-rcp-candidate.sh'
+      - 'scripts/rcp-simulator-peer.py'
       - 'scripts/in-go-module.sh'
       - '.github/workflows/rcp-mobile.yml'
   push:
@@ -63,4 +65,4 @@ jobs:
           path: .sdk/rutis
       - name: Compile Android library, host adapter and on-device vector test
         working-directory: link/rcp/kotlin
-        run: ./gradlew -Pandroid=true -PrutisSdk="$GITHUB_WORKSPACE/.sdk/rutis" :android-host:assembleRelease :android:assembleRelease :android:assembleDebugAndroidTest
+        run: ./gradlew -Pandroid=true -PrutisSdk="$GITHUB_WORKSPACE/.sdk/rutis" :android-host:assembleRelease :android-host:assembleDebugAndroidTest :android:assembleRelease :android:assembleDebugAndroidTest

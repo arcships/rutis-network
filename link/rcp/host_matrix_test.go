@@ -16,7 +16,7 @@ import (
 // exact result and invocation count before either host is allowed to unload.
 func TestRCPHostMatrix(t *testing.T) {
 	cp := os.Getenv("RCP_HOST_KOTLIN_CLASSPATH")
-	if cp == "" {
+	if cp == "" && os.Getenv("RCP_SIMULATOR_PEER") == "" {
 		t.Skip("use make integration-rcp-host-matrix")
 	}
 	host := os.Getenv("RUTIS_HOST")
@@ -87,6 +87,19 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 		return p
 	}
 	defer func() {
+		if t.Failed() {
+			for _, lang := range pair {
+				var stages []string
+				for _, stage := range []string{"connected", "installed", "done"} {
+					if _, err := os.Stat(filepath.Join(dir, lang+"."+stage)); err == nil {
+						stages = append(stages, stage)
+					}
+				}
+				if lang != "go" {
+					t.Logf("%s completed stages: %v", lang, stages)
+				}
+			}
+		}
 		cancel()
 		for _, p := range peers {
 			<-p.done
@@ -120,11 +133,18 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 			Peer string `json:"peer"`
 		}{mobileFixture{Credentials: c, Mode: mode, Ready: dir}, other})
 		var cmd *exec.Cmd
-		if lang == "kotlin" {
+		if runner := os.Getenv("RCP_SIMULATOR_PEER"); runner != "" {
+			cmd = exec.CommandContext(ctx, runner, lang)
+			cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+			cmd.WaitDelay = 10 * time.Second
+		} else if lang == "kotlin" {
 			cmd = exec.CommandContext(ctx, "java", "-Xmx2g", "-cp", cp, "arcships.rcp.host.HostPeerKt")
 		} else {
 			cmd = exec.CommandContext(ctx, "swift", "test", "-c", "release", "--skip-build", "--filter", "InteropTests.testHostPeer")
-			cmd.Dir = "swift-host"
+			cmd.Dir = os.Getenv("RCP_SWIFT_HOST")
+			if cmd.Dir == "" {
+				cmd.Dir = "swift-host"
+			}
 		}
 		cmd.Env = append(os.Environ(), "RCP_FIXTURE="+file)
 		return start(cmd)
