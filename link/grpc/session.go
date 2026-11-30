@@ -77,6 +77,9 @@ func serveSession(run, row context.Context, stream messageStream, sessions tcp.S
 				return err
 			}
 			defer writer.Unlock()
+			if err := lifecycle.Check(ctx); err != nil {
+				return err
+			}
 			err := stream.Send(&wire.Frame{Payload: data})
 			if clientStream && errors.Is(err, io.EOF) {
 				// grpc-go reports remote failures from Recv. Wake a blocked

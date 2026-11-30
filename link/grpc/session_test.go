@@ -3,9 +3,12 @@ package grpclink
 import (
 	"bytes"
 	"context"
+	"errors"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"net"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/arcships/rutis-network/link/grpc/wire"
@@ -173,4 +176,38 @@ func TestUnbindInterruptsBlockedServerSend(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("unbind waited for a device that was not reading")
 	}
+}
+
+type resumeStream struct {
+	messageStream
+	writes int
+}
+
+func (s *resumeStream) Send(*wire.Frame) error { s.writes++; return nil }
+
+func TestSendRechecksLeaseBeforeTransportObservesExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := lifecycle.New().Begin(t.Context())
+		if err := a.Authorize("device", time.Now().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		defer a.Finish("done")
+		// Retain grant evidence while delaying propagation to the transport.
+		run := context.WithoutCancel(a)
+		stream := &resumeStream{}
+		sessions := tcp.Sessions{Open: func(_ context.Context, far tcp.Far) (tcp.Near, error) {
+			if err := far.Send([]byte("before")); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Minute)
+			if err := far.Send([]byte("after")); !errors.Is(err, lifecycle.ErrExpired) {
+				t.Fatalf("expired send: %v", err)
+			}
+			return tcp.Near{}, context.Canceled
+		}}
+		err := serveSession(run, t.Context(), stream, sessions, func(error) {})
+		if !errors.Is(err, context.Canceled) || stream.writes != 1 {
+			t.Fatal(err, stream.writes)
+		}
+	})
 }
