@@ -80,6 +80,18 @@ SDK 调度重连；适配器逐次获取凭据，验证对端 READY 后交付通
 
 **0.25.0 已知缺陷。** Kotlin↔Swift 在直连和中继上都能进入已连接状态。0.25.0 的 `RutisApp` 声明接收 `services`，并等待对端声明 `events` 后才安装插件。两个移动应用相连时，双方的服务都未就绪。矩阵观察到两端已连接后，会将这两项 RPC 验收报告为跳过。运行 `RCP_REQUIRE_APP_PAIR=1 make integration-rcp-host-matrix` 可要求六项 RPC 全部成功。[Kotlin 安装条件](https://github.com/arcships/rutis/blob/v0.25.0/kotlin/rutis/rutis/src/shared/kotlin/arcships/rutis/internal/Runtime.kt#L476-L494) · [上游 #1468](https://github.com/arcships/rutis/issues/1468) · [Swift 安装条件](https://github.com/arcships/rutis/blob/v0.25.0/swift/rutis/Sources/Rutis/API/Runtime.swift#L663-L680)
 
+## 在桌面和模拟器验收候选 SDK
+
+在 macOS 上启动 Android 模拟器（API 29 或更高）和 iOS 模拟器（iOS 17 或更高）。使用 Xcode、JDK 17、Python 3、Go、Node 和 Android SDK 34，把 `adb` 放在 PATH。下面的命令从仓库根目录运行，SHA 填干净 SDK 检出的完整提交。Go 对照可用 `RUTIS_HOST` 指定已发布宿主，默认取自已有的 npm 锁文件。
+
+```sh
+RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=2d5259e887cb0732f79754adb1de014e8f33245d \
+RCP_ANDROID_SERIAL=emulator-5554 RCP_IOS_UDID="$ios_udid" \
+make integration-rcp-candidate
+```
+
+从 `xcrun simctl list devices booted` 取 UDID 填入 `ios_udid`，从 `adb devices` 取序列号。Gradle 和 SwiftPM 从同一检出解析依赖。命令跑六项桌面用例，构建并安装 instrumentation APK、构建模拟器 XCTest，再在这两个设备上跑同样六项。双 App 均显式启用 `servicesOnly`，Go 宿主对照使用默认带事件的宿主模式。失败时，日志列出两端是否连接、是否装载及回显是否完成。[模拟器故障跟踪](https://github.com/arcships/rutis-network/issues/77)
+
 ## 验证
 
 在本目录运行 `go test -race ./...`，覆盖向量、准入、故障映射、顺序、上限、背压和刷新。在仓库根目录运行 `npm ci --prefix link/rcp/testdata/host` 和 `make integration-rcp`，使用三台真实宿主、两行设备、直连和本地 relay 验证双向调用与密文抓取。测试会生成所需凭证。

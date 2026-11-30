@@ -80,6 +80,18 @@ Run `make integration-rcp-host-matrix` on macOS with Xcode, JDK 17, Node and Go.
 
 **Known limitation in 0.25.0.** For Kotlin↔Swift, both SDKs reach the connected state over both paths. A 0.25.0 `RutisApp` offers `services` and waits for its peer to offer `events` before installing plugins. Between two apps this leaves both services unavailable. The matrix reports these two RPC cases as skipped after observing both connections. Run `RCP_REQUIRE_APP_PAIR=1 make integration-rcp-host-matrix` to require all six RPC cases to pass. [Kotlin install condition](https://github.com/arcships/rutis/blob/v0.25.0/kotlin/rutis/rutis/src/shared/kotlin/arcships/rutis/internal/Runtime.kt#L476-L494) · [Upstream #1468](https://github.com/arcships/rutis/issues/1468) · [Swift install condition](https://github.com/arcships/rutis/blob/v0.25.0/swift/rutis/Sources/Rutis/API/Runtime.swift#L663-L680)
 
+## Test an SDK candidate on desktop and simulators
+
+On macOS, boot an Android emulator (API 29 or newer) and an iOS simulator (iOS 17 or newer). Use Xcode, JDK 17, Python 3, Go, Node, and Android SDK 34 with `adb` on PATH. From the repository root, run the command below with the exact commit of the clean SDK checkout. `RUTIS_HOST` may point to a published host binary for the Go controls; the default comes from the existing npm lockfile.
+
+```sh
+RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=2d5259e887cb0732f79754adb1de014e8f33245d \
+RCP_ANDROID_SERIAL=emulator-5554 RCP_IOS_UDID="$ios_udid" \
+make integration-rcp-candidate
+```
+
+Set `ios_udid` from `xcrun simctl list devices booted` and choose the serial from `adb devices`. Gradle and SwiftPM resolve the same checkout. The command runs six desktop cases, builds and installs the instrumentation APK and builds the simulator XCTest, then runs the same six cases on those devices. App pairs select `servicesOnly` on both ends. The Go controls use the default event-host mode. Inspect the per-peer connected, installed and RPC-complete markers on a failure. [Simulator failures](https://github.com/arcships/rutis-network/issues/77)
+
 ## Verify
 
 From this directory run `go test -race ./...` for vectors, admission, relay fault mapping, message order, limits, backpressure and refresh. From the repository root run `npm ci --prefix link/rcp/testdata/host` and `make integration-rcp` for three real host processes with two device rows, a direct connection and a local forwarding relay. The test creates its own grants. It runs service calls in both directions and examines captured relay records.
