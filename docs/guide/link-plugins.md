@@ -17,7 +17,7 @@ TCP 的默认策略为 mTLS。显式裸 TCP 的双端配置、外层隧道的信
 
 ## 准备服务依赖
 
-在仓库根目录运行 `node scripts/prepare-link-config.mjs --check rutis.json`，可按行和配置字段查找 `inject` 中缺少的服务。也可以只写服务名，再运行 `node scripts/prepare-link-config.mjs --expand source.json > rutis.json`，用生成的清单启动或重载宿主。两个文件放在同一目录，以便相对路径保持有效。工具保留已有依赖与隔离标签，支持嵌套行组。提供方可以排在消费方之后。
+在仓库根目录运行 `node scripts/prepare-link-config.mjs --check rutis.json`，可按行和配置字段查找 `inject` 中缺少的服务。也可以只写服务名，再运行 `node scripts/prepare-link-config.mjs --expand source.json > rutis.json`，用生成的清单启动或重载宿主。两个文件放在同一目录，以便相对路径保持有效。工具保留已有依赖与隔离标签，支持嵌套行组。提供方可以排在消费方之后。省略顶层 `rows` 或使用空数组都能直接通过检查，展开时会保留原写法。
 
 对受管 SSH，在 `isolate` 中为控制服务和每个签名服务指定与对应提供方一致的字符串标签。展开工具为每个签名服务生成独立的 `go:link-ssh-signer` 行，并移除传输行对它的依赖。备用签名服务离线时，主 profile 和控制入口仍可启动。切换到备用 profile 后使用对应的隔离签名服务，服务晚到时会自动连接。移除未选用的签名服务不会中断当前会话。
 
@@ -220,7 +220,7 @@ Go 嵌入方可注册 `cloudflared.NewPlugin(CredentialProviders{…})`。connec
 
 用 Go 1.24 或更新版本构建 `go:link-cloudflared`，在两端安装官方 `cloudflared`。源站 connector 行从文件读取命名隧道 token，拨号行用服务令牌文件建立本地 Access TCP 转发。可以使用宿主内置 WebSocket 行互连，或接入 #16 的 TCP 行使用端到端 mTLS。在管理服务及本地调用方所在行设置相同的隔离作用域。[两端配置与 Go 服务调用示例](../design/05-cloudflare-plugin-control.md)
 
-在仓库根目录运行 `go -C link/cloudflared test -race ./...`。Linux 或 macOS 上可用 `RUTIS_HOST` 指定 rutis-host 0.23.0 的绝对路径，并将 `cloudflared` 放入 PATH，以运行无需云账号的集成测试。再用 `RUTIS_TCP_PLUGIN` 指定 #16 二进制的绝对路径，可同时测试 mTLS 配置。执行 `go -C link/cloudflared test -race -count=1 ./...`。
+在仓库根目录运行 `go -C link/cloudflared test -race ./...`。Linux 或 macOS 上可用 `RUTIS_HOST` 指定 rutis-host 0.23.0 的绝对路径，并将 `cloudflared` 放入 PATH，以运行无需云账号的集成测试。再用 `RUTIS_TCP_PLUGIN` 指定 #16 二进制的绝对路径，可测试 mTLS 互通，并验证 Cloudflared 管理进程被强制终止后，同一配置行能自动接管仍在运行的 TCP 行、恢复 RPC。执行 `go -C link/cloudflared test -race -count=1 ./...`。
 
 ## 设备插件连接 Go 云服务内的插件
 

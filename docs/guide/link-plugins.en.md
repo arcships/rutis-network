@@ -17,7 +17,7 @@ Admitting a peer grants trust in the identity it registers. Complete admission b
 
 ## Preparing service dependencies
 
-From a checkout, run `node scripts/prepare-link-config.mjs --check rutis.json` to identify a link row and the service name missing from its `inject`. For a manifest written with just the service fields, use `node scripts/prepare-link-config.mjs --expand source.json > rutis.json` and start or reload the host with the generated file. Keep both files in the same directory for relative paths. The tool preserves existing injections and isolation labels, including those in nested row groups. Providers can appear after consumers.
+From a checkout, run `node scripts/prepare-link-config.mjs --check rutis.json` to identify a link row and the service name missing from its `inject`. For a manifest written with just the service fields, use `node scripts/prepare-link-config.mjs --expand source.json > rutis.json` and start or reload the host with the generated file. Keep both files in the same directory for relative paths. The tool preserves existing injections and isolation labels, including those in nested row groups. Providers can appear after consumers. A manifest with an omitted or empty top-level `rows` array passes the check and keeps its original form on expansion.
 
 For managed SSH, give the control and each signer an explicit shared string label in `isolate`, matching their provider rows. The expander adds a separate `go:link-ssh-signer` row per signer and removes its dependency from the transport. The main profile and its control can start while a standby signer is offline. Selecting that profile requires its isolated signer. When the signer arrives the selected profile connects, and removing a standby signer leaves the current session running.
 
@@ -220,7 +220,7 @@ Embedders register `cloudflared.NewPlugin(CredentialProviders{…})`. A connecto
 
 Build `go:link-cloudflared` with Go 1.24 or later and install the official `cloudflared` executable on each host. One connector row uses a named tunnel token file, and one dial row runs a local Access TCP forwarder with service token files. The built-in WebSocket rows can connect across that forwarder. The optional #16 TCP rows add end-to-end mTLS. Isolate each management service on its row and its local caller. [Two-host configuration and Go service example](../design/05-cloudflare-plugin-control.en.md)
 
-From the repository root run `go -C link/cloudflared test -race ./...`. For the account-free integration test on Linux or macOS, set `RUTIS_HOST` to the absolute path of rutis-host 0.23.0 and put `cloudflared` on PATH. Set `RUTIS_TCP_PLUGIN` to the absolute path of the compiled #16 binary to also test the mTLS deployment. Run `go -C link/cloudflared test -race -count=1 ./...`.
+From the repository root run `go -C link/cloudflared test -race ./...`. For the account-free integration test on Linux or macOS, set `RUTIS_HOST` to the absolute path of rutis-host 0.23.0 and put `cloudflared` on PATH. Set `RUTIS_TCP_PLUGIN` to the absolute path of the compiled #16 binary to test mTLS and verify that after a forced Cloudflared manager exit, its replacement reclaims the running TCP row and restores RPC. Run `go -C link/cloudflared test -race -count=1 ./...`.
 
 ## A device plugin and a plugin embedded in a Go cloud service
 

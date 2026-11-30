@@ -184,6 +184,36 @@ func hostPair(t *testing.T, host, cloudflared, plugins, policy string) {
 	}
 	a["rows"] = []object{dial, aTunnel, row("consumer", "go:consumer", nil)}
 	b["rows"] = []object{bTunnel, listen, row("greeter", "go:greeter", nil)}
+	// For the crash case, record the PIDs of these test-owned plugin binaries.
+	// Only the dialing host uses this runtime directory.
+	var cloudPID, tcpPID string
+	if policy == "mtls" {
+		managed := t.TempDir()
+		recordPID := func(name string) string {
+			pidfile := filepath.Join(managed, name+".pid")
+			cmd := fmt.Sprintf(`#!/bin/sh
+if [ "$1" != --rutis-manifest ]; then
+    pidfile=%s
+    echo $$ > "$pidfile.tmp" && mv "$pidfile.tmp" "$pidfile" || exit 1
+fi
+exec %s "$@"
+`, quote(pidfile), quote(filepath.Join(plugins, name)))
+			if err := os.WriteFile(filepath.Join(managed, name), []byte(cmd), 0700); err != nil {
+				t.Fatal(err)
+			}
+			return pidfile
+		}
+		cloudPID, tcpPID = recordPID("link-cloudflared"), recordPID("link-tcp")
+		a["runtimes"] = object{"go": object{
+			"restart": "on-failure",
+			"binaries": []string{
+				filepath.Join(managed, "link-cloudflared"),
+				filepath.Join(managed, "link-tcp"),
+				filepath.Join(plugins, "business"),
+			},
+		}}
+		aCF["forwardPort"] = 0
+	}
 	start := func(config object, token string) (string, string) {
 		t.Helper()
 		dir := t.TempDir()
@@ -250,6 +280,37 @@ func hostPair(t *testing.T, host, cloudflared, plugins, policy string) {
 		}
 	}
 	checkCall()
+	if cloudPID != "" {
+		readPID := func(path string) int {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+			if err != nil || pid <= 1 {
+				t.Fatalf("invalid test pid %q", b)
+			}
+			return pid
+		}
+		oldCloud, oldTCP := readPID(cloudPID), readPID(tcpPID)
+		process, err := os.FindProcess(oldCloud)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(20 * time.Second); readPID(cloudPID) == oldCloud; {
+			if time.Now().After(deadline) {
+				t.Fatalf("manager was not restarted: %s", traces())
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		checkCall()
+		if readPID(tcpPID) != oldTCP {
+			t.Fatal("TCP process restarted during recovery")
+		}
+	}
 	if _, err := call("origin-control.status"); err == nil {
 		t.Fatal("remote management service exported")
 	}

@@ -22,6 +22,8 @@ const serviceFields = new Map([
 const sshRows = new Set(['go:link-ssh-dial', 'go:link-ssh-listen', 'go:link-ssh-tunnel'])
 
 export function prepareLinkConfig(manifest, check = false) {
+  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest))
+    throw Error('manifest must be a JSON object')
   const result = structuredClone(manifest)
   const diagnostics = []
   function visit(rows, inherited = {}) {
@@ -117,7 +119,10 @@ export function prepareLinkConfig(manifest, check = false) {
     }
     rows.push(...attachments)
   }
-  visit(result.rows)
+  if (result.rows !== undefined) {
+    if (!Array.isArray(result.rows)) throw Error('rows must be an array')
+    visit(result.rows)
+  }
   if (diagnostics.length) throw Error(diagnostics.join('\n'))
   return result
 }

@@ -74,7 +74,11 @@ The first release uses a Service Auth policy scoped to a specific machine token.
 
 ## Host configuration
 
-With a current Go TCP plugin, omit the port on the dedicated row. Cloudflared claims the matching stopped or awaiting-config row, sets its port and starts it. A second owner, an active row or a role mismatch is rejected. For a pinned TLS dialer, configure the pin on the TCP row and omit the origin certificate name in the Cloudflared profile. With an older TCP plugin, explicitly stop the dedicated row with `autoStart: false`.
+With a current Go TCP plugin, omit the port on the dedicated row. Cloudflared claims the matching stopped or awaiting-config row, sets its port and starts it. Independently active rows, rows held by another configuration row and role mismatches are rejected.
+
+When Cloudflared restarts with the same manifest row ID in the same scope, TCP confirms the old instance is gone and applies the new port, including a port chosen by `forwardPort: 0`. A live owner or an inconclusive probe retains the claim. Set `runtimes.go.restart` to `"on-failure"` for the host to relaunch the manager after a crash. Automatic takeover requires both the Cloudflared and Go TCP plugins to support it.
+
+For a pinned TLS dialer, configure the pin on the TCP row and omit the origin certificate name in the Cloudflared profile. With an older TCP plugin, explicitly stop the dedicated row with `autoStart: false`.
 
 For the mTLS variant, also install the Go TCP plugin binary from PR #16 in `plugins/go`. The following rows configure a dedicated TCP instance on each host. Each deployment profile binds the public hostname, the name on the origin certificate, and the credential references together. Runtime callers can select a declared profile, so a target change cannot send an existing credential to a caller-supplied hostname.
 

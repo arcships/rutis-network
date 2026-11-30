@@ -2,6 +2,23 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { prepareLinkConfig } from './prepare-link-config.mjs'
 
+test('check and expand preserve manifests with omitted or empty rows', () => {
+  for (const manifest of [{}, { id: 'empty' }, { rows: [] }]) {
+    for (const check of [false, true]) assert.deepEqual(prepareLinkConfig(manifest, check), manifest)
+  }
+})
+
+test('empty manifests still require an object and any explicit rows field must be an array', () => {
+  for (const check of [false, true]) {
+    for (const value of [null, [], false, '']) {
+      assert.throws(() => prepareLinkConfig(value, check), /manifest must be a JSON object/)
+    }
+    for (const rows of [null, {}, '']) {
+      assert.throws(() => prepareLinkConfig({ rows }, check), /rows must be an array/)
+    }
+  }
+})
+
 test('separate consumers retain their own dependencies across expansion and reload', () => {
   const input = {
     rows: [

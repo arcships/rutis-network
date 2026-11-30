@@ -4,10 +4,10 @@ package cloudflared
 import (
 	"context"
 	"errors"
-	"github.com/arcships/rutis-network/link/lifecycle"
 	"regexp"
 	"strings"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis/go/rutis"
 )
 
@@ -193,9 +193,9 @@ func NewPlugin(providers CredentialProviders) *rutis.Definition {
 			c := newControl(row, cfg, tcp)
 			c.life = life
 			if tcp != nil {
-				var lease tcpLease
-				if err := row.Use(cfg.TCPService, &lease); err == nil {
-					c.lease = &lease
+				c.lease, err = bindTCPLease(row, cfg.TCPService)
+				if err != nil {
+					return err
 				}
 			}
 			row.Effect(func(ctx context.Context) error { return c.stop(ctx) })
