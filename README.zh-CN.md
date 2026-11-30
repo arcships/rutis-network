@@ -49,7 +49,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 <details>
 <summary>开发检查</summary>
 
-在仓库根目录使用 Git、Make、支持自动选择工具链的 Go，以及受支持的 Node.js 版本（`^22.18.0 || ^24.11.0 || >=26.0.0`）。首次检出或锁文件变更后运行 `make setup`，按锁文件安装格式化工具和各 TypeScript 工程的开发依赖。
+在仓库根目录使用 Git、Make、支持自动选择工具链的 Go，以及受支持的 Node.js 版本（`^22.18.0 || ^24.11.0 || >=26.0.0`）。首次检出或锁文件变更后运行 `make setup`，按锁文件安装格式化工具、各 TypeScript 工程的开发依赖，以及 RCP 集成测试使用的宿主。
 
 | 命令 | 检查内容 |
 | --- | --- |

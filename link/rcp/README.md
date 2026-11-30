@@ -34,7 +34,7 @@ The standalone binary rereads the caller's credential file on every connection a
 
 For direct connections add `"listen": "wss://0.0.0.0:7443/pair"` and TLS certificate and key file paths (`cert`, `key`) to the daemon row. The client grant supplies the corresponding dialable URL. Local testing can use `ws://127.0.0.1:7443/pair`. In relay mode both roles dial the address from their own grant. The credential issuer supplies the complete URL for each role. Relay deployments must allow the configured message size plus 33 bytes per encrypted record and the 60-byte handshake messages.
 
-`maxMessage` defaults to 16 MiB of rutis message bytes and `heartbeatMs` to 10000. With rutis 0.25 the Go link passes the negotiated plaintext limit to `sessions.open(far, {maxMessage})`. Protocol 5 chunks larger calls when both session peers offer `chunked`. The session owns its transfer budget and reassembly. The link serializes writes and waits for the receiver before delivering another message.
+`maxMessage` defaults to 16 MiB of rutis message bytes and `heartbeatMs` to 10000. With rutis 0.25 the Go link passes the negotiated plaintext limit to `sessions.open(far, {maxMessage})`. Protocol 5 chunks larger calls when both session peers offer `chunked`. The session owns its transfer budget and reassembly. The link serializes writes and waits for the receiver before delivering another message. The host session also queues outgoing frames before they reach the link. Its `outbound_limit` defaults to unbounded. The Go plugin can configure only the per-message limit through `sessions.open`. An embedding Rust host can set the queue budget with `SessionOptions::outbound_limit`.
 
 The diagnostic fields are the operator-supplied link ID, direction, stage and a fixed reason code. Keep link IDs suitable for logs. Transport failures, peer restarts, oversized messages and relay or provider outages trigger another attempt after 250 ms, doubling up to 30 s. A credential refusal or expired grant allows one refresh attempt. Version mismatch, malformed frames, replacement and session refusal stop the dial task. A local session close stops redial even when the peer cannot receive its final record. Reload the row after correcting a terminal error. Every successful pairing resets the backoff.
 
@@ -68,7 +68,7 @@ app.start()
 app.stop()
 ```
 
-The SDK schedules connection attempts. The adapter fetches credentials per attempt, hands off the channel after peer READY, and propagates stop to pending RCP I/O. Use the attempt constructor with `row.serve` (Kotlin) or `RCPLink.serve` (Swift) for an accepted socket. The standalone transport packages keep their original platform requirements.
+The SDK schedules connection attempts. The adapter fetches credentials per attempt, hands off the channel after peer READY, and propagates stop to pending RCP I/O. For an accepted socket, use `RcpHostLink.accepting { open -> row.serve(socket, grant, limits, open) }` in Kotlin or pass `RCPLink.serve` through `RCPHostLink(attempt:)` in Swift. The standalone transport packages keep their original platform requirements.
 
 Run `make integration-rcp-host-matrix` on macOS with Xcode, JDK 17, Node and Go. It fetches the tagged Kotlin SDK when `RUTIS_SDK` is unset. With Go↔Kotlin (JVM) and Go↔Swift (macOS), each peer sends a 17 MiB echo over a 1 MiB channel, checks its full return value, and queries the remote call count on the same connection. Both direct and relay paths also check unload.
 

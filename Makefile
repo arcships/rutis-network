@@ -13,6 +13,7 @@ TS_PACKAGES := $(sort $(patsubst %/,%,$(dir $(TS_PROJECT_FILES))))
 
 setup: ts-setup
 	npm ci
+	npm ci --prefix link/rcp/testdata/host
 
 ts-setup:
 	@set -e; for pkg in $(TS_PACKAGES); do npm ci --prefix "$$pkg"; done

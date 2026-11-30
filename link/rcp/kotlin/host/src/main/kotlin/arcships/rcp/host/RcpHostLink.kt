@@ -8,10 +8,15 @@ import arcships.rutis.RutisLinkException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
-/** A single RCP attempt per SDK connect. Use the attempt constructor for accepted sockets. */
-class RcpHostLink(private val attempt: suspend (suspend (Sender) -> Receiver) -> Unit) : RutisLink {
+/** A single RCP attempt per SDK connect. Use [accepting] for accepted sockets. */
+class RcpHostLink private constructor(private val attempt: suspend (suspend (Sender) -> Receiver) -> Unit) : RutisLink {
     constructor(limits: Limits = Limits(), row: RcpRow? = null, provider: suspend () -> Grant) :
         this({ open -> connectRcp(limits, provider, row, open) })
+
+    companion object {
+        fun accepting(accept: suspend (suspend (Sender) -> Receiver) -> Unit): RcpHostLink =
+            RcpHostLink(attempt = accept)
+    }
 
     override val description = "rcp"
     private var refreshing = false

@@ -7,7 +7,7 @@ import kotlin.test.*
 
 class RcpHostLinkTest {
     @Test fun refreshOncePerRun() = runBlocking {
-        val link = RcpHostLink { _ -> throw RcpException(Reason.EXPIRED) }
+        val link = RcpHostLink { throw RcpException(Reason.EXPIRED) }
         assertFailsWith<RutisLinkException.Retry> { link.connect() }
         assertFailsWith<RutisLinkException.Refused> { link.connect() }
         assertFailsWith<RutisLinkException.Retry> { link.connect() }
@@ -17,7 +17,7 @@ class RcpHostLinkTest {
     @Test fun stopCancelsAdmission() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         val stopped = CompletableDeferred<Unit>()
-        val link = RcpHostLink { _ ->
+        val link = RcpHostLink {
             entered.complete(Unit)
             try { awaitCancellation() } finally { stopped.complete(Unit) }
         }
@@ -32,7 +32,7 @@ class RcpHostLinkTest {
     @Test fun terminalCloseReachesHostBeforeRedial() = runBlocking {
         val end = CompletableDeferred<Unit>()
         var attempts = 0
-        val link = RcpHostLink { open ->
+        val link = RcpHostLink.accepting { open ->
             attempts++
             open(object : Sender {
                 override val limits = Limits()

@@ -34,7 +34,7 @@
 
 直连时在宿主行设置 `"listen": "wss://0.0.0.0:7443/pair"`，用 `cert`、`key` 指定 TLS 证书和私钥文件。客户端凭证填写实际可达地址。本机测试可使用 `ws://127.0.0.1:7443/pair`。relay 模式下，签发端分别提供两个角色的完整拨号地址。中继应能承载 60 字节握手消息，以及配置上限加 33 字节的加密记录。
 
-`maxMessage` 默认 16 MiB，`heartbeatMs` 默认 10000。Go 连接层将协商出的明文消息上限传给 rutis 0.25 的 `sessions.open(far, {maxMessage})`。两端都声明 `chunked` 时，协议 5 自动拆分超限调用；传输总预算和重组由 session 管理。连接层串行写入，等待接收方处理后再交付下一条消息。
+`maxMessage` 默认 16 MiB，`heartbeatMs` 默认 10000。Go 连接层将协商出的明文消息上限传给 rutis 0.25 的 `sessions.open(far, {maxMessage})`。两端都声明 `chunked` 时，协议 5 自动拆分超限调用；传输总预算和重组由 session 管理。连接层串行写入，等待接收方处理后再交付下一条消息。出站帧在到达连接层之前，还会进入宿主 session 的发送队列，其 `outbound_limit` 默认无上限。Go 插件通过 `sessions.open` 只能设置单条消息上限。嵌入 rutis 的 Rust 宿主可以通过 `SessionOptions::outbound_limit` 设置队列预算。
 
 诊断字段为 link ID、方向、阶段和固定原因码，link ID 使用适合写日志的标识。传输错误、对端离线或重新配对、消息超限、relay 或凭证服务暂时不可用会触发退避重连，从 250 ms 开始倍增，最长 30 s。凭证拒绝或过期允许刷新一次。版本不符、帧格式错误、被替换、session 拒绝时结束该行的拨号任务，修正后重新加载该行。本地主动关闭 session 时即使最后的通知发送失败，也会停止重拨。配对成功后退避复位。
 
@@ -68,7 +68,7 @@ app.start()
 app.stop()
 ```
 
-SDK 调度重连；适配器逐次获取凭据，验证对端 READY 后交付通道，停止时取消挂起的 RCP I/O。已接入的 socket 可以通过自定义 attempt 构造器交给 Kotlin `row.serve` 或 Swift `RCPLink.serve`。独立连接库仍支持原有平台版本。
+SDK 调度重连；适配器逐次获取凭据，验证对端 READY 后交付通道，停止时取消挂起的 RCP I/O。对于已接入的 socket，Kotlin 使用 `RcpHostLink.accepting { open -> row.serve(socket, grant, limits, open) }`，Swift 在 `RCPHostLink(attempt:)` 中调用 `RCPLink.serve`。独立连接库仍支持原有平台版本。
 
 在装有 Xcode、JDK 17、Node 和 Go 的 macOS 上运行 `make integration-rcp-host-matrix`。未指定 `RUTIS_SDK` 时会检出对应标签。Go↔Kotlin（JVM）和 Go↔Swift（macOS）各跑直连和本地中继。每端通过上限为 1 MiB 的通道发起 17 MiB 回显，校验完整返回值，在同一连接上查询远端执行次数，然后验证卸载。
 

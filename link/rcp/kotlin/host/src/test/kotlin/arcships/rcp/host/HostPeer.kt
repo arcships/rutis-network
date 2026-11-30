@@ -56,7 +56,7 @@ fun main() = runBlocking {
     }.start(wait = false) else null
     val link = if (server != null) {
         File(dir, "address").writeText("ws://127.0.0.1:" + server.engine.resolvedConnectors().single().port + "/pair")
-        RcpHostLink { open ->
+        RcpHostLink.accepting { open ->
             attempts.incrementAndGet()
             row.serve(accepted.await(), grant, limits, open)
         }

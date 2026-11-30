@@ -44,7 +44,7 @@ public actor RCPHostLink: RutisLink {
             throw RutisLinkError.refused(reason: reason.rawValue)
         }
         let (admission, ready) = AsyncThrowingStream<RCPSender, Error>.makeStream()
-        let (incoming, inbox) = AsyncThrowingStream<Delivery, Error>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let inbox = HostInbox()
         let worker = Task {
             defer { ready.finish(); inbox.finish() }
             do {
@@ -54,18 +54,19 @@ public actor RCPHostLink: RutisLink {
                     ready.yield(sender)
                     ready.finish()
                     return RCPReceiver(receive: { bytes in
-                        let (receipt, ack) = AsyncStream<Void>.makeStream()
-                        guard case .enqueued = inbox.yield(Delivery(bytes: bytes, ack: ack)) else { throw CancellationError() }
-                        // Do not read another RCP record until the SDK takes this one.
+                        let receipt = try inbox.offer(bytes)
                         for await _ in receipt {}
                         try Task.checkCancellation()
-                    }, ended: { reason in await self.ended(reason) })
+                    }, ended: { reason in
+                        await self.ended(reason)
+                        inbox.finish(reason)
+                    })
                 }
             } catch {
                 if Task.isCancelled { ready.finish(throwing: CancellationError()); return }
                 let reason = error as? RCPError ?? .transport
                 ready.finish(throwing: classify(reason))
-                if reason != .peerClosed { inbox.finish(throwing: RutisChannelError(reason.rawValue)) }
+                inbox.finish(reason)
             }
         }
         do {
@@ -74,24 +75,66 @@ public actor RCPHostLink: RutisLink {
                 let sender = try await iterator.next()
                 try Task.checkCancellation()
                 guard let sender else { throw RutisLinkError.retry(reason: RCPError.transport.rawValue) }
-                return HostChannel(sender: sender, incoming: incoming, worker: worker)
+                return HostChannel(sender: sender, inbox: inbox, worker: worker)
             } onCancel: { worker.cancel() }
         } catch { worker.cancel(); throw error }
     }
 }
 
-private struct Delivery: Sendable {
-    let bytes: Data
-    let ack: AsyncStream<Void>.Continuation
+/// The stream signals availability. The bytes stay in a single slot until the SDK
+/// takes them or shutdown discards them. Both decisions use the same lock.
+final class HostInbox: @unchecked Sendable {
+    private struct Delivery {
+        let bytes: Data
+        let ack: AsyncStream<Void>.Continuation
+    }
+
+    private let lock = NSLock()
+    private var pending: Delivery?
+    private let (arrivals, notify) = AsyncThrowingStream<Void, Error>.makeStream(bufferingPolicy: .bufferingOldest(1))
+
+    func offer(_ bytes: Data) throws -> AsyncStream<Void> {
+        let (receipt, ack) = AsyncStream<Void>.makeStream()
+        try lock.withLock {
+            guard pending == nil, case .enqueued = notify.yield(()) else { throw CancellationError() }
+            pending = Delivery(bytes: bytes, ack: ack)
+        }
+        return receipt
+    }
+
+    func receive() async throws -> [UInt8]? {
+        for try await _ in arrivals {
+            let delivery = lock.withLock {
+                defer { pending = nil }
+                return pending
+            }
+            if let delivery {
+                delivery.ack.finish()
+                return Array(delivery.bytes)
+            }
+        }
+        return nil
+    }
+
+    func finish(_ reason: RCPError = .done) {
+        lock.withLock {
+            pending?.ack.finish()
+            pending = nil
+            switch reason {
+            case .done, .peerClosed: notify.finish()
+            default: notify.finish(throwing: RutisChannelError(reason.rawValue))
+            }
+        }
+    }
 }
 
-private final class HostChannel: RutisChannel {
-    let sender: RCPSender
-    let incoming: AsyncThrowingStream<Delivery, Error>
-    let worker: Task<Void, Never>
-    init(sender: RCPSender, incoming: AsyncThrowingStream<Delivery, Error>, worker: Task<Void, Never>) {
+final class HostChannel: RutisChannel {
+    private let sender: RCPSender
+    private let inbox: HostInbox
+    private let worker: Task<Void, Never>
+    init(sender: RCPSender, inbox: HostInbox, worker: Task<Void, Never>) {
         self.sender = sender
-        self.incoming = incoming
+        self.inbox = inbox
         self.worker = worker
     }
     var maxMessage: Int { sender.limits.maxMessage }
@@ -101,11 +144,9 @@ private final class HostChannel: RutisChannel {
         catch is CancellationError { throw CancellationError() }
         catch { throw RutisChannelError((error as? RCPError ?? .transport).rawValue) }
     }
-    func receive() async throws -> [UInt8]? {
-        var iterator = incoming.makeAsyncIterator()
-        guard let message = try await iterator.next() else { return nil }
-        message.ack.finish()
-        return Array(message.bytes)
+    func receive() async throws -> [UInt8]? { try await inbox.receive() }
+    func close() {
+        worker.cancel()
+        inbox.finish()
     }
-    func close() { worker.cancel() }
 }
