@@ -6,6 +6,8 @@
 
 凭据服务按角色提供接口，拨号端只需 `acquire(address)`，监听端只需 `redeem(path, token)`。文件模式在每次拨号和每个新的 Upgrade 请求时重新读取 `tokenFile`。可在两端原子替换文件，读取失败或格式无效时拒绝新连接。已准入会话继续使用原授权。
 
+宿主可以通过 `tlsService` 注入 TLS 材料。在连接行的 `inject` 声明服务名，并在连接行与提供方的 `isolate` 中为该服务名设置相同标签。服务实现 `material(role, address)`，返回 PEM 字节。WSS 监听端每次 TLS 握手按配置的 URL 请求 `{cert, key}`，拨号端每次尝试按目标 URL 请求 `{ca}`，继续校验证书链和主机名。TLS 文件与 `tlsService` 二选一。TLS 和 bearer 可由同一服务提供。
+
 ## 配置两端
 
 1. 从仓库根目录构建，将二进制放入两端 `runtimes.go.dir` 指定的目录。

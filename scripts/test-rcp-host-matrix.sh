@@ -20,4 +20,8 @@ export RUTIS_HOST
 RCP_HOST_KOTLIN_CLASSPATH=$("$kotlin/gradlew" -q -p "$kotlin" :host:interopClasspath)
 export RCP_HOST_KOTLIN_CLASSPATH
 swift test -c release --package-path "$swift" --filter LinkTests
-sh scripts/in-go-module.sh link/rcp go test -mod=readonly -race -count=1 -v -run '^TestRCPHostMatrix$' .
+if [ "$(uname -s)" = Darwin ]; then
+    RCP_XCTEST_BUNDLE="$(swift build -c release --package-path "$swift" --show-bin-path)/RutisRCPHostPackageTests.xctest"
+    export RCP_XCTEST_BUNDLE
+fi
+sh scripts/in-go-module.sh link/rcp go test -mod=readonly -race -count=1 -v -run '^Test(RCPHostMatrix|MobileHostRevokeKeepsSiblingOnline)$' .

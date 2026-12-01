@@ -2,12 +2,14 @@ package grpclink
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/arcships/rutis-network/link/grpc/wire"
+	"github.com/arcships/rutis/go/rutis"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -32,30 +34,31 @@ func (cfg CloudConfig) registration() *wire.Registration {
 	return &wire.Registration{Pair: cfg.Pair, Target: cfg.Target, Region: cfg.Region, Capabilities: cfg.Capabilities, Load: cfg.Load}
 }
 
-func (c *Client) resolve(parent context.Context, conn *grpc.ClientConn) (*wire.Route, error) {
+func (c *Client) resolve(parent context.Context, conn *grpc.ClientConn) (*wire.Route, string, error) {
 	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
 	defer cancel()
-	cfg := c.config.Cloud
-	authCtx, err := cfg.authContext(ctx)
+	bearer, err := c.directoryBearer(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	authCtx := directoryAuth(ctx, bearer)
 	directory := wire.NewCloudClient(conn)
 	in := c.registration()
 	in.PreviousGeneration = c.previousGeneration
 	if in.Region == "" {
 		candidates, err := directory.Candidates(authCtx, in)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if len(candidates.Regions) > maxRegionCandidates {
-			return nil, status.Error(codes.FailedPrecondition, "too many regional endpoints")
+			return nil, "", status.Error(codes.FailedPrecondition, "too many regional endpoints")
 		}
 		if len(candidates.Regions) > 1 {
 			in.Region = c.nearest(ctx, candidates.Regions)
 		}
 	}
-	return directory.Resolve(authCtx, in)
+	route, err := directory.Resolve(authCtx, in)
+	return route, bearer, err
 }
 
 // The first successful probe includes connection setup, TLS and one HTTP/2
@@ -68,7 +71,7 @@ func (c *Client) nearest(parent context.Context, regions []*wire.RegionEndpoint)
 		go func() {
 			name := ""
 			if validAddress(r.Address) && label(r.ServerName) && label(r.Name) {
-				conn, err := dial(c.config.Identity, r.Address, r.ServerName, c.config.Cloud.BearerFile == "")
+				conn, err := c.dialTLS(ctx, r.Address, r.ServerName)
 				if err == nil {
 					defer conn.Close()
 					if _, err := wire.NewCloudRelayClient(conn).Ping(ctx, &wire.Probe{}); err == nil {
@@ -92,17 +95,78 @@ func (c *Client) nearest(parent context.Context, regions []*wire.RegionEndpoint)
 	return ""
 }
 
-func (cfg *CloudConfig) authContext(ctx context.Context) (context.Context, error) {
-	authCtx := metadata.NewOutgoingContext(ctx, nil)
-	if cfg.BearerFile != "" {
-		token, err := os.ReadFile(cfg.BearerFile)
-		value := strings.TrimSpace(string(token))
-		if err != nil || value == "" || len(value) > 16384 || strings.ContainsAny(value, "\r\n") {
-			return nil, status.Error(codes.Unauthenticated, "invalid bearer file")
-		}
-		authCtx = metadata.AppendToOutgoingContext(authCtx, "authorization", "Bearer "+value)
+const maxDirectoryBearer = 16 << 10
+
+var (
+	errBearerUnavailable = status.Error(codes.Unavailable, "credential provider unavailable")
+	errBearerWithdrawn   = status.Error(codes.Unauthenticated, "credential withdrawn")
+	errInvalidBearer     = status.Error(codes.FailedPrecondition, "invalid bearer credential")
+)
+
+func (c *Client) hostBearer(ctx context.Context) (string, error) {
+	check, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	token, err := c.acquire(check, c.config.Address)
+	if errors.Is(check.Err(), context.Canceled) {
+		return "", check.Err()
 	}
-	return authCtx, nil
+	if check.Err() != nil {
+		return "", errBearerUnavailable
+	}
+	if err != nil {
+		var remote *rutis.RemoteError
+		if status.Code(err) == codes.PermissionDenied || status.Code(err) == codes.Unauthenticated ||
+			(errors.As(err, &remote) && remote.Code == "credential-revoked") {
+			return "", errBearerWithdrawn
+		}
+		return "", errBearerUnavailable
+	}
+	if token == "" {
+		return "", errBearerWithdrawn
+	}
+	return token, nil
+}
+
+func (c *Client) bearerContext(ctx context.Context) (context.Context, error) {
+	token, err := c.hostBearer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !validBearer(token) {
+		return nil, errInvalidBearer
+	}
+	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token), nil
+}
+
+func (c *Client) directoryBearer(ctx context.Context) (string, error) {
+	var token string
+	if c.acquire != nil {
+		var err error
+		token, err = c.hostBearer(ctx)
+		if err != nil {
+			return "", err
+		}
+	} else if path := c.config.Cloud.BearerFile; path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", errInvalidBearer
+		}
+		token = strings.TrimSpace(string(data))
+	} else {
+		return "", nil // mTLS
+	}
+	if !validDirectoryBearer(token) {
+		return "", errInvalidBearer
+	}
+	return token, nil
+}
+
+func directoryAuth(ctx context.Context, token string) context.Context {
+	auth := metadata.NewOutgoingContext(ctx, nil)
+	if token != "" {
+		auth = metadata.AppendToOutgoingContext(auth, "authorization", "Bearer "+token)
+	}
+	return auth
 }
 
 // UpdateRegistration changes what the client reports at the next directory
@@ -130,27 +194,41 @@ func (c *Client) registration() *wire.Registration {
 	}
 	return c.config.Cloud.registration()
 }
-func (c *Client) refreshRegistration(ctx context.Context, conn *grpc.ClientConn, member *wire.Member) error {
-	timer := time.NewTicker(registrationInterval)
-	defer timer.Stop()
+func (c *Client) refreshRegistration(ctx context.Context, conn *grpc.ClientConn, member *wire.Member, lastBearer string, ticks <-chan time.Time) error {
+	missedProvider := false
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-timer.C:
+		case <-ticks:
 		}
-		call, cancel := context.WithTimeout(ctx, 3*time.Second)
-		auth, err := c.config.Cloud.authContext(call)
-		if err == nil {
-			var current *wire.Member
-			current, err = wire.NewCloudClient(conn).Register(auth, c.registration())
-			if err == nil && !proto.Equal(member, current) {
-				err = status.Error(codes.PermissionDenied, "member identity changed")
-			}
-		}
+		read, cancel := context.WithTimeout(ctx, 3*time.Second)
+		token, err := c.directoryBearer(read)
 		cancel()
-		if code := status.Code(err); code == codes.Unauthenticated || code == codes.PermissionDenied {
+		if err == errBearerUnavailable && !missedProvider && lastBearer != "" {
+			// The directory still checks expiration, revocation and member identity
+			// on the normal heartbeat. A second missed acquisition ends the stream.
+			token = lastBearer
+			missedProvider = true
+		} else if err != nil {
 			return err
+		} else {
+			missedProvider = false
+		}
+
+		call, cancel := context.WithTimeout(ctx, 3*time.Second)
+		current, err := wire.NewCloudClient(conn).Register(directoryAuth(call, token), c.registration())
+		cancel()
+		if err == nil {
+			if !proto.Equal(member, current) {
+				return status.Error(codes.PermissionDenied, "member identity changed")
+			}
+			lastBearer = token
+		} else if code := status.Code(err); code == codes.Unauthenticated || code == codes.PermissionDenied {
+			return err
+		} else if missedProvider {
+			// Neither source could confirm this grant.
+			return errBearerUnavailable
 		}
 	}
 }

@@ -34,7 +34,7 @@ func TestPlainTunnelAndCredentialIsolation(t *testing.T) {
 	defer server.Stop()
 	cfg := ClientConfig{Plaintext: true, Address: ln.Addr().String()}
 	client := &Client{config: cfg}
-	cc, err := client.newConn()
+	cc, err := client.newConn(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestPlainTunnelAndCredentialIsolation(t *testing.T) {
 		t.Fatalf("no admission: %v %v", md, err)
 	}
 	for _, mixed := range []ClientConfig{{Plaintext: true, Identity: Identity{CAFile: "ca"}}, {Plaintext: true, Cloud: &CloudConfig{BearerFile: "token"}}, {Plaintext: true, ServerName: "server"}} {
-		if cc, err := (&Client{config: mixed}).newConn(); err == nil {
+		if cc, err := (&Client{config: mixed}).newConn(t.Context()); err == nil {
 			cc.Close()
 			t.Fatal("accepted mixed plaintext config")
 		}

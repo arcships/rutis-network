@@ -134,7 +134,9 @@ func (c *control) open(run context.Context, e endpoint) (done <-chan error, err 
 	}
 	run = a
 	defer func() {
-		if err != nil {
+		if errors.Is(err, errHostKey) {
+			a.Finish(errHostKey.Error())
+		} else if err != nil {
 			a.Complete(err)
 		} else {
 			a.Forwarding()

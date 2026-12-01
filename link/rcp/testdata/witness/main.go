@@ -5,11 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/arcships/rutis-network/link/rcp"
-	"github.com/arcships/rutis/go/rutis"
 	"os"
 	"strings"
 	"sync/atomic"
+
+	"github.com/arcships/rutis-network/link/rcp"
+	"github.com/arcships/rutis/go/rutis"
 )
 
 type witness struct {
@@ -27,6 +28,12 @@ type remoteProbe struct {
 }
 
 func (p *remoteProbe) Ready() bool { return true }
+func (p *remoteProbe) Ping(ctx context.Context) (bool, error) {
+	const value = "after-sibling-revoked"
+	got, err := p.Reflect(ctx, value)
+	return got == value, err
+}
+
 func (p *remoteProbe) Check(ctx context.Context) (bool, error) {
 	const size = 17 << 20
 	const pattern = "visible-only-at-the-rutis-endpoints-go/"
@@ -47,7 +54,10 @@ var caller = rutis.Define(rutis.Plugin[config]{Name: "rcp-test-caller", Apply: f
 	if err := row.Use(c.Service, &peer); err != nil {
 		return err
 	}
-	row.Provide("driver", &peer)
+	if c.Driver == "" {
+		c.Driver = "driver"
+	}
+	row.Provide(c.Driver, &peer)
 	return nil
 }})
 
@@ -55,6 +65,7 @@ func (w *witness) Echo(value string) string { return w.id + " " + value }
 func (w *witness) Blob(size int) string     { return strings.Repeat("a", size) }
 
 type config struct {
+	Driver  string `json:"driver"`
 	Service string `json:"service"`
 }
 

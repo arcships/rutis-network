@@ -33,6 +33,8 @@ Go 嵌入方的 `Provider` 可通过 `Credentials.WSSRoots` 为每次出站 WSS 
 
 WSS 可配置 `credentialService`。拨号端每次调用 `acquire(address)`，监听端预留名额并检查 Upgrade 后调用 `redeem(path, token)`。签发方在此方法内完成单次兑换，返回公开的 `grant` 和可选在线期限 `onlineUntil`。文件 bearer 的授权名为 `bearer`，匿名 WS 用连接句柄关闭。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
 
+宿主可以通过 `tlsService` 注入 TLS 材料。在连接行的 `inject` 声明服务名，并在连接行与提供方的 `isolate` 中为该服务名设置相同标签。服务实现 `material(role, address)`，返回 PEM 字节。WSS 监听端每次 TLS 握手按配置的 URL 请求 `{cert, key}`，拨号端每次尝试按目标 URL 请求 `{ca}`，继续校验证书链和主机名。TLS 文件与 `tlsService` 二选一。TLS 和 bearer 可由同一服务提供。
+
 匿名明文模式在两端都配置 `{"address":"ws://127.0.0.1:7443/rutis","anonymous":true}`。任何可达且协商 `rutis.5` 的客户端都可申请监听端的独占槽。拨号端省略 bearer，仍使用 Ping/Pong 和原有会话分帧。按开放范围配置监听地址和宿主服务隔离。
 
 两端均可安装独立的 Go 插件，一端监听 WSS，另一端验证证书并使用配对 token 拨号。宿主自带的 WebSocket 行可用作互通测试对端。[WSS 配置与双向 RPC 测试](../../link/websocket/README.zh-CN.md)
@@ -61,7 +63,7 @@ SSH profile 可配置 `signerService`，提供 `publicKey(profile)` 及 `sign(pr
 
 使用 `pairId` 主动撤销在线或协商中的配对。Go 使用行服务，浏览器使用 `link.lifecycle`，销毁浏览器实例时调用 `link.unload()`。网络路由改变和 TURN 续期沿用本次授权，撤销后重新授权并显式启动可发起新连接。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
 
-可信信令方可在首次配对授权中提供 RFC 3339 时间 `onlineUntil`。Pion 和浏览器到期以 `pairing-denied` 终止，并在交付业务数据前复核期限。`expiresAt` 继续约束协商。TURN 续期可省略 `onlineUntil` 或重复原值。新的在线授权通过一次新配对接入。
+可信信令方可在首次配对授权中提供 RFC 3339 时间 `onlineUntil`。Pion 和浏览器到期以 `online-expired` 终止，并在交付业务数据前复核期限。信令拒绝配对时记录 `pairing-denied`。`expiresAt` 继续约束协商。TURN 续期可省略 `onlineUntil` 或重复原值。新的在线授权通过一次新配对接入。
 
 网页可与另一网页或原生宿主双向调用 rutis 服务。`go:link-webrtc` 和页面适配器都支持自动连接、动态改配、直连和强制 TURN 中继。配对信令可复用应用现有登录，示例提供 HTTP 信令，支持在同一会话内续签临时 TURN 凭据。[构建、配置、运行示例和管理接口](../design/08-link-webrtc.md)
 
@@ -228,7 +230,9 @@ Go 嵌入方可注册 `cloudflared.NewPlugin(CredentialProviders{…})`。connec
 
 ## 设备插件连接 Go 云服务内的插件
 
-可在服务端认证的独立 TLS 入口调用 `RegisterBearer(server, verifier)`。校验器返回公开授权 ID 和在线期限；凭据通过认证后才发送响应头。客户端可用 `credentialService.acquire(address)` 获取 scoped bearer，并用 `caFile` 验证服务端。`Endpoint.BindManaged(row, name)` 提供服务端本地控制；明文 h2c 按句柄关闭。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
+可在服务端认证的独立 TLS 入口调用 `RegisterBearer(server, verifier)`。校验器返回公开授权 ID 和在线期限；凭据通过认证后才发送响应头。客户端可用 `credentialService.acquire(address)` 获取 scoped bearer，并使用配置的 TLS 信任根验证服务端。`Endpoint.BindManaged(row, name)` 提供服务端本地控制；明文 h2c 按句柄关闭。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
+
+使用宿主 TLS 凭据时设置 `tlsService`，在行的 `inject` 声明该服务，并与提供方配置相同的 `isolate` 标签。每次连接直连端点、目录或区域节点时，客户端调用 `material("dial", address)`。mTLS 返回 `{ca, cert, key}` PEM 字节，使用 bearer 的单向 TLS 返回 `{ca}`。宿主可通过 `credentialService.acquire(address)` 提供 bearer。云模式在解析和刷新注册时按目录地址获取 bearer，区域探测和隧道独立取得各自的 TLS 材料，目录 bearer 只发给目录。目录 bearer 最长 16384 字节，直连 bearer 最长 4096 字节。宿主撤权时可返回空 token，或返回带有 `credential-revoked` 错误码的 RPC 错误。已连接的云客户端遇到一次临时取证失败时，会把上次验证通过的 bearer 再交给目录验证身份和有效期。目录拒绝、宿主撤权、连续两次取证失败，或临时取证失败时目录也无法确认授权，都会结束当前流。
 
 匿名 h2c 使用 `server, endpoint := grpclink.NewPlainServer()`；将端点绑定到对应行，在独立端口启动该 server。它只注册 `Tunnel`。客户端配置 `{"address":"127.0.0.1:7443","plaintext":true}`。所有可达客户端都可占用槽并访问宿主向该会话导出的服务。拨号方等到准入响应头才挂接。明文行拒绝云目录配置和 TLS 凭据。
 

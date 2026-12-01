@@ -111,6 +111,7 @@ func TestEmbeddedCloudService(t *testing.T) {
 		{"cloud", "cloud-service", "./example/cloud"},
 		{"device", "link-grpc", "./cmd/link-grpc"},
 		{"device", "device", "./example/device"},
+		{"device", "fixture-identity", "./test/worker"},
 	} {
 		path := filepath.Join(dir, binary.project, "plugins", "go", binary.name)
 		if out, err := exec.Command("go", "build", "-o", path, binary.src).CombinedOutput(); err != nil {
@@ -140,6 +141,33 @@ func TestEmbeddedCloudService(t *testing.T) {
 		cfg["caFile"], cfg["certFile"], cfg["keyFile"] = id.CAFile, id.CertFile, id.KeyFile
 		return project.Rows
 	}
+	t.Run("credential configuration schema", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			config obj
+			valid  bool
+		}{
+			{"host TLS", obj{"tlsService": "tls"}, true},
+			{"files with host bearer", obj{"caFile": "roots.pem", "credentialService": "tokens"}, true},
+			{"TLS files", obj{"caFile": "roots.pem", "certFile": "device.pem", "keyFile": "device.key"}, true},
+			{"cloud host bearer", obj{"tlsService": "tls", "credentialService": "tokens", "cloud": obj{"pair": "p", "target": "t"}}, true},
+			{"mixed TLS", obj{"tlsService": "tls", "caFile": "roots.pem", "credentialService": "tokens"}, false},
+			{"mixed cloud bearer", obj{"tlsService": "tls", "credentialService": "tokens", "cloud": obj{"pair": "p", "target": "t", "bearerFile": "token"}}, false},
+			{"plaintext with provider", obj{"plaintext": true, "tlsService": "tls"}, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tc.config["address"] = addr
+				path := writeHostManifest(t, dir, "device", obj{"id": "link", "name": "go:link-grpc", "config": tc.config})
+				out, err := exec.CommandContext(t.Context(), host, "check", path).CombinedOutput()
+				// The 0.23 offline checker validates config, then can report the
+				// built-in sessions service as missing. It is provided at runtime.
+				accepted := err == nil || strings.Contains(string(out), "link (go:link-grpc): cannot run: nothing provides rutis/sessions\n")
+				if accepted != tc.valid || (!tc.valid && !strings.Contains(string(out), "link (go:link-grpc): cannot run: config")) {
+					t.Fatalf("check: %v: %s", err, out)
+				}
+			})
+		}
+	})
 	cloudRows := exampleRows("cloud", "listen", server)
 	app, embedded := cloudRows[0], cloudRows[1]
 	manifest := func(id string, rows ...obj) string { return writeHostManifest(t, dir, id, rows...) }
@@ -210,6 +238,27 @@ func TestEmbeddedCloudService(t *testing.T) {
 	if id := wait(true); id != "job-1" {
 		t.Fatalf("fresh cloud process returned %s", id)
 	}
+	// Replace the file-backed device row with the same mTLS identity delivered by the host.
+	rows := exampleRows("device", "address", client)
+	cfg := rows[0]["config"].(obj)
+	pem := map[string][]byte{}
+	for name, field := range map[string]string{"ca": "caFile", "cert": "certFile", "key": "keyFile"} {
+		data, err := os.ReadFile(cfg[field].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pem[name] = data
+		delete(cfg, field)
+	}
+	manifest("device", rows[1])
+	wait(false)
+	cfg["tlsService"] = "identity"
+	scope := obj{"identity": "device-local"}
+	rows[0]["isolate"], rows[0]["inject"] = scope, []string{"identity"}
+	provider := obj{"id": "creds", "name": "go:fixture-identity", "isolate": scope, "config": obj{"address": addr, "pem": pem}}
+	manifest("device", append(rows, provider)...)
+	wait(true)
+
 }
 
 func writeHostManifest(t *testing.T, dir, id string, rows ...map[string]any) string {

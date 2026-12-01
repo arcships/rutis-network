@@ -109,7 +109,9 @@ func TestClientRejectsStreamBeforeSession(t *testing.T) {
 	}
 	go srv.Serve(l)
 	t.Cleanup(srv.Stop)
-	c := Client{row: t.Context(), sessions: tcp.Sessions{Open: func(context.Context, tcp.Far) (tcp.Near, error) {
+	life := lifecycle.New()
+	before := initialEvents(t, life)
+	c := Client{life: life, row: t.Context(), sessions: tcp.Sessions{Open: func(context.Context, tcp.Far) (tcp.Near, error) {
 		t.Error("opened client session before admission")
 		return tcp.Near{}, context.Canceled
 	}}}
@@ -117,6 +119,9 @@ func TestClientRejectsStreamBeforeSession(t *testing.T) {
 	defer cancel()
 	if err := c.connect(ctx, testConn(t, l.Addr().String(), other)); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("admission error: %v", err)
+	}
+	if e := waitForEnd(t, life, before); e.Reason != "admission-denied" {
+		t.Fatalf("ended reason = %q", e.Reason)
 	}
 }
 

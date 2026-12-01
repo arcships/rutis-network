@@ -26,6 +26,7 @@ import (
 )
 
 type config struct {
+	TLSService        string `json:"tlsService,omitempty"`
 	LifecycleService  string `json:"lifecycleService,omitempty"`
 	CredentialService string `json:"credentialService,omitempty"`
 	Anonymous         bool   `json:"anonymous,omitempty"`
@@ -41,6 +42,9 @@ var bearer = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
 func (c config) endpoint() (*url.URL, error) {
 	u, err := url.Parse(c.Address)
 	expected := "wss"
+	if c.TLSService != "" && (c.CA != "" || c.Cert != "" || c.Key != "") {
+		return nil, errors.New("choose tlsService or TLS files")
+	}
 	if c.Anonymous {
 		expected = "ws"
 	}
@@ -51,7 +55,7 @@ func (c config) endpoint() (*url.URL, error) {
 		u.Path = "/"
 	}
 	if c.Anonymous {
-		if c.CredentialService != "" || c.TokenFile != "" || c.CA != "" || c.Cert != "" || c.Key != "" {
+		if c.TLSService != "" || c.CredentialService != "" || c.TokenFile != "" || c.CA != "" || c.Cert != "" || c.Key != "" {
 			return nil, errors.New("anonymous ws excludes token and TLS settings")
 		}
 		return u, nil
@@ -82,22 +86,36 @@ func readBearer(path string) (string, error) {
 
 func schema(listen bool) map[string]any {
 	text := map[string]any{"type": "string", "minLength": 1}
-	props := map[string]any{"address": text, "tokenFile": text}
-	required := []string{"address", "tokenFile"}
+	// The outer schema requires non-null values. Using null in a branch
+	// excludes that option on hosts that ignore not and boolean schemas.
+	absent := map[string]any{"type": "null"}
+	props := map[string]any{"address": text, "tlsService": text, "credentialService": text, "tokenFile": text, "lifecycleService": text, "anonymous": map[string]any{"type": "boolean"}}
+	var tlsChoice map[string]any
 	if listen {
 		props["cert"], props["key"] = text, text
-		required = append(required, "cert", "key")
+		tlsChoice = map[string]any{"oneOf": []map[string]any{
+			{"required": []string{"cert", "key"}, "properties": map[string]any{"tlsService": absent}},
+			{"required": []string{"tlsService"}, "properties": map[string]any{"cert": absent, "key": absent}},
+		}}
 	} else {
 		props["ca"] = text
+		tlsChoice = map[string]any{"anyOf": []map[string]any{
+			{"properties": map[string]any{"ca": absent}},
+			{"properties": map[string]any{"tlsService": absent}},
+		}}
 	}
-	props["credentialService"] = text
-	props["lifecycleService"] = text
-	props["anonymous"] = map[string]any{"type": "boolean"}
-	return map[string]any{"type": "object", "properties": props, "additionalProperties": false, "oneOf": []map[string]any{
-		{"required": required, "properties": map[string]any{"anonymous": map[string]any{"const": false}}},
-		{"required": append([]string{"credentialService"}, append([]string{"address"}, required[2:]...)...), "properties": map[string]any{"tokenFile": false, "anonymous": map[string]any{"const": false}}},
-		{"required": []string{"address", "anonymous"}, "properties": map[string]any{"anonymous": map[string]any{"const": true}, "tokenFile": false, "ca": false, "cert": false, "key": false}},
+	bearerChoice := map[string]any{"oneOf": []map[string]any{
+		{"required": []string{"tokenFile"}, "properties": map[string]any{"credentialService": absent}},
+		{"required": []string{"credentialService"}, "properties": map[string]any{"tokenFile": absent}},
 	}}
+	return map[string]any{"type": "object", "properties": props, "required": []string{"address"}, "additionalProperties": false,
+		"oneOf": []map[string]any{
+			{"properties": map[string]any{"anonymous": map[string]any{"const": false}}, "allOf": []map[string]any{bearerChoice, tlsChoice}},
+			{"required": []string{"anonymous"}, "properties": map[string]any{
+				"anonymous": map[string]any{"const": true}, "tokenFile": absent, "credentialService": absent,
+				"tlsService": absent, "ca": absent, "cert": absent, "key": absent,
+			}},
+		}}
 }
 
 type decision struct {
@@ -111,15 +129,15 @@ type bearerIssuer struct {
 	Redeem func(context.Context, string, string) (decision, error)
 }
 
-func bearerSource[T any](row *rutis.Ctx, c config) (*T, error) {
-	if c.CredentialService == "" {
+func localService[T any](row *rutis.Ctx, name string) (*T, error) {
+	if name == "" {
 		return nil, nil
 	}
-	if !lifecycle.Isolated(row, c.CredentialService) {
-		return nil, errors.New("credentialService requires isolate")
+	if !lifecycle.Isolated(row, name) {
+		return nil, errors.New("credential provider requires isolate")
 	}
 	var s T
-	if err := row.Use(c.CredentialService, &s); err != nil {
+	if err := row.Use(name, &s); err != nil {
 		return nil, err
 	}
 	return &s, nil
@@ -230,7 +248,7 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.Finish("upgrade-failed")
 		return
 	}
-	a.Complete(serveSession(a, l.row, conn, l.sessions, l.pingInterval))
+	finishAttempt(a, serveSession(a, l.row, conn, l.sessions, l.pingInterval))
 }
 
 var Listen = rutis.Define(rutis.Plugin[config]{
@@ -243,15 +261,15 @@ var Listen = rutis.Define(rutis.Plugin[config]{
 		if cfg.CA != "" {
 			return errors.New("ca is a dial setting")
 		}
-		var identity *tls.Config
-		if !cfg.Anonymous {
-			cert, err := tls.LoadX509KeyPair(cfg.Cert, cfg.Key)
-			if err != nil {
-				return err
-			}
-			identity = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}}
+		source, err := localService[tlsProvider](row, cfg.TLSService)
+		if err != nil {
+			return err
 		}
-		provider, err := bearerSource[bearerIssuer](row, cfg)
+		identity, err := cfg.listenerTLS(source)
+		if err != nil {
+			return err
+		}
+		provider, err := localService[bearerIssuer](row, cfg.CredentialService)
 		if err != nil {
 			return err
 		}
@@ -278,6 +296,7 @@ var Listen = rutis.Define(rutis.Plugin[config]{
 		l := &listener{life: life, provider: provider, anonymous: cfg.Anonymous, path: u.EscapedPath(), tokenFile: cfg.TokenFile, sessions: sessions, ctx: ctx, row: row, pingInterval: pingInterval}
 		server := &http.Server{
 			Handler:           l,
+			BaseContext:       func(net.Listener) context.Context { return ctx },
 			TLSConfig:         identity,
 			ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
 		}
@@ -379,11 +398,15 @@ var Dial = rutis.Define(rutis.Plugin[config]{
 		if cfg.Cert != "" || cfg.Key != "" {
 			return errors.New("cert and key are listen settings")
 		}
-		identity, err := clientTLS(cfg.CA)
+		source, err := localService[tlsProvider](row, cfg.TLSService)
 		if err != nil {
 			return err
 		}
-		provider, err := bearerSource[bearerClient](row, cfg)
+		identity, err := cfg.dialTLS(source)
+		if err != nil {
+			return err
+		}
+		provider, err := localService[bearerClient](row, cfg.CredentialService)
 		if err != nil {
 			return err
 		}
@@ -402,7 +425,7 @@ var Dial = rutis.Define(rutis.Plugin[config]{
 	},
 })
 
-func runDial(ctx, row context.Context, life *lifecycle.Row, u *url.URL, tokenFile string, provider *bearerClient, identity *tls.Config, sessions tcp.Sessions) error {
+func runDial(ctx, row context.Context, life *lifecycle.Row, u *url.URL, tokenFile string, provider *bearerClient, identity func(context.Context) (*tls.Config, error), sessions tcp.Sessions) error {
 	const initial = 500 * time.Millisecond
 	backoff := initial
 	for ctx.Err() == nil {
@@ -439,7 +462,13 @@ func runDial(ctx, row context.Context, life *lifecycle.Row, u *url.URL, tokenFil
 		var minimum time.Duration
 		var conn *websocket.Conn
 		if err == nil {
-			conn, minimum, err = dial(a, u.String(), current, identity)
+			var cfg *tls.Config
+			cfg, err = identity(a)
+			if err != nil {
+				a.Finish("invalid-credentials")
+			} else {
+				conn, minimum, err = dial(a, u.String(), current, cfg)
+			}
 		}
 		if err == nil {
 			opened := time.Now()
@@ -448,7 +477,7 @@ func runDial(ctx, row context.Context, life *lifecycle.Row, u *url.URL, tokenFil
 				backoff = initial
 			}
 		}
-		a.Complete(err)
+		finishAttempt(a, err)
 		if errors.Is(err, errIncompatible) {
 			return err
 		}

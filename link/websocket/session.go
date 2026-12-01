@@ -4,13 +4,13 @@ package wslink
 import (
 	"context"
 	"errors"
-	"github.com/arcships/rutis-network/link/lifecycle"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis-network/link/tcp"
 	"github.com/gorilla/websocket"
 )
@@ -21,14 +21,18 @@ const pingInterval = 10 * time.Second
 
 var errIncompatible = errors.New("incompatible websocket protocol")
 
-func closeFrame(reason tcp.CloseReason) []byte {
-	code := websocket.CloseNormalClosure
-	switch reason.Kind {
+func closeCode(kind string) int {
+	switch kind {
 	case "replaced":
-		code = 4002
+		return 4002
 	case "rejected":
-		code = 4003
+		return 4003
 	}
+	return websocket.CloseNormalClosure
+}
+
+func closeFrame(reason tcp.CloseReason) []byte {
+	code := closeCode(reason.Kind)
 	// Control frames allow 123 bytes of UTF-8 after the status code.
 	text := strings.ToValidUTF8(reason.Reason, "")
 	if len(text) > 123 {
@@ -38,6 +42,30 @@ func closeFrame(reason tcp.CloseReason) []byte {
 		}
 	}
 	return websocket.FormatCloseMessage(code, text)
+}
+
+// A locally initiated close carries only its public wire code.
+type localCloseCode int32
+
+func (localCloseCode) Error() string { return "session closed locally" }
+
+// The remote close text belongs to Near.End. History only contains the wire decision.
+func finishAttempt(a *lifecycle.Attempt, err error) {
+	var closeErr *websocket.CloseError
+	var code int
+	if local, ok := err.(localCloseCode); ok {
+		code = int(local)
+	} else if errors.As(err, &closeErr) {
+		code = closeErr.Code
+	}
+	switch code {
+	case 4002:
+		a.Finish("replaced")
+	case 4003:
+		a.Finish("rejected")
+	default:
+		a.Complete(err)
+	}
 }
 
 func serveSession(parent, row context.Context, conn *websocket.Conn, sessions tcp.Sessions, interval time.Duration) error {
@@ -51,7 +79,7 @@ func serveSession(parent, row context.Context, conn *websocket.Conn, sessions tc
 	}()
 	conn.SetReadLimit(maxMessage)
 	var writer sync.Mutex
-	var localClose atomic.Bool
+	var localClose atomic.Int32
 	far := tcp.Far{
 		Send: func(data []byte) error {
 			writer.Lock()
@@ -75,7 +103,7 @@ func serveSession(parent, row context.Context, conn *websocket.Conn, sessions tc
 			return err
 		},
 		Close: func(reason tcp.CloseReason) {
-			if localClose.CompareAndSwap(false, true) {
+			if localClose.CompareAndSwap(0, int32(closeCode(reason.Kind))) {
 				_ = conn.WriteControl(websocket.CloseMessage, closeFrame(reason), time.Now().Add(time.Second))
 				cancel(nil)
 			}
@@ -157,7 +185,10 @@ func serveSession(parent, row context.Context, conn *websocket.Conn, sessions tc
 	cancel(nil)
 	closeConn()
 	<-pingsDone
-	if localClose.Load() {
+	if code := localClose.Load(); code != 0 {
+		if code != websocket.CloseNormalClosure {
+			return localCloseCode(code)
+		}
 		return nil
 	}
 	if row.Err() == nil {

@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"github.com/arcships/rutis-network/link/lifecycle"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis-network/link/tcp"
 	rtc "github.com/pion/webrtc/v4"
 )
@@ -58,7 +58,7 @@ func newWire(ctx context.Context, cancel context.CancelCauseFunc, dc *rtc.DataCh
 // Check wall time on delivery as timers can be delayed during suspension.
 func (w *wire) authorized() error {
 	if !w.onlineUntil.IsZero() && !time.Now().Before(w.onlineUntil) {
-		w.cancel(errDenied)
+		w.cancel(lifecycle.ErrExpired)
 	}
 	return context.Cause(w.ctx)
 }

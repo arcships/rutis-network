@@ -3,7 +3,7 @@ import { LinkRow } from '../../../../lifecycle/js/row.mjs'
 import type { LinkOptions, LinkStatus, Settings, WebRtcLink } from './types.ts'
 import { abortable, attachChannel, delay } from './channel.ts'
 
-const fatal = new Set(['pairing-denied', 'incompatible-channel'])
+const fatal = new Set(['pairing-denied', 'online-expired', 'incompatible-channel'])
 const codes = new Set([...fatal, 'channel-closed', 'turn-unavailable', 'invalid-grant', 'signaling-failed'])
 async function signalCall<T>(call: () => Promise<T>, signal: AbortSignal, retry = false) {
   for (;;) {
@@ -104,7 +104,7 @@ async function connect(
   const remaining = expiry - Date.now()
   if (!(remaining > 0)) throw Error('invalid-grant')
   const onlineUntil = onlineDeadline(grant.onlineUntil)
-  if (Date.now() >= onlineUntil) throw Error('pairing-denied')
+  if (Date.now() >= onlineUntil) throw Error('online-expired')
   const pc = new RTCPeerConnection({
     iceServers: serversFor(grant, config.iceTransportPolicy),
     iceTransportPolicy: config.iceTransportPolicy,
@@ -120,7 +120,7 @@ async function connect(
   let onlineTimer: ReturnType<typeof setTimeout> | undefined
   function expireOnline() {
     const left = onlineUntil - Date.now()
-    if (left <= 0) life.abort(Error('pairing-denied'))
+    if (left <= 0) life.abort(Error('online-expired'))
     else if (Number.isFinite(left)) onlineTimer = setTimeout(expireOnline, Math.min(left, 2147483647))
   }
   expireOnline()

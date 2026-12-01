@@ -167,13 +167,25 @@ func (a *cloudAuth) member(ctx context.Context) (memberID, error) {
 	return memberID{}, status.Error(codes.PermissionDenied, "certificate denied")
 }
 
+func validDirectoryBearer(token string) bool {
+	if len(token) == 0 || len(token) > maxDirectoryBearer {
+		return false
+	}
+	for _, c := range token {
+		if c < 32 || c > 126 {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *cloudAuth) bearer(values []string) (memberID, error) {
 	invalid := status.Error(codes.Unauthenticated, "invalid bearer credential")
 	if len(values) != 1 {
 		return memberID{}, invalid
 	}
 	token, ok := strings.CutPrefix(values[0], "Bearer ")
-	if !ok || len(token) == 0 || len(token) > 16384 {
+	if !ok || !validDirectoryBearer(token) {
 		return memberID{}, invalid
 	}
 	sum := sha256.Sum256([]byte(token))

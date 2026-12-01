@@ -55,4 +55,21 @@ func (*marker) Pid() int { return os.Getpid() }
 
 var remote = rutis.Define(rutis.Plugin[rutis.NoConfig]{Name: "remote-marker", Apply: func(row *rutis.Ctx, _ rutis.NoConfig) error { row.Provide("marker", &marker{}); return nil }})
 
-func main() { rutis.Serve(worker, remote) }
+type tlsFixture struct {
+	Address string            `json:"address"`
+	PEM     map[string][]byte `json:"pem"`
+}
+
+func (f tlsFixture) Material(role, address string) (map[string][]byte, error) {
+	if role != "dial" || address != f.Address {
+		return nil, fmt.Errorf("wrong TLS scope")
+	}
+	return f.PEM, nil
+}
+
+var identity = rutis.Define(rutis.Plugin[tlsFixture]{Name: "fixture-identity", Apply: func(row *rutis.Ctx, f tlsFixture) error {
+	row.Provide("identity", f)
+	return nil
+}})
+
+func main() { rutis.Serve(worker, remote, identity) }

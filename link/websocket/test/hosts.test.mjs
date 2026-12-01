@@ -1,12 +1,70 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { exec, row, setup, startHost } from '../../tcp/node/test/fixtures/hosts.mjs'
+import { exec, host, row, setup, startHost } from '../../tcp/node/test/fixtures/hosts.mjs'
+
+async function buildPlugin(dir) {
+  await exec('go', ['build', '-o', join(dir, 'link-websocket'), './cmd/link-websocket'], {
+    cwd: fileURLToPath(new URL('../', import.meta.url)),
+  })
+}
+
+test('rutis-host check validates WSS credentials before apply', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'wss-check-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await buildPlugin(dir)
+  const path = join(dir, 'rutis.json')
+  async function check(role, options, valid) {
+    const name = 'go:link-websocket-' + role
+    const address = options.anonymous ? 'ws://localhost/rutis' : 'wss://localhost/rutis'
+    const rows = [row('link', name, { address, ...options })]
+    await writeFile(path, JSON.stringify({ id: 'preflight', runtimes: { go: { dir } }, rows }))
+    const result = exec(process.execPath, [host, 'check', path], { timeout: 10000 })
+    if (valid) {
+      await result.catch((error) => {
+        // The offline checker can report the runtime-provided sessions service after validating config.
+        const missingSessions = `link (${name}): cannot run: nothing provides rutis/sessions`
+        if (error.code !== 1 || !error.stdout?.split('\n').includes(missingSessions)) throw error
+      })
+    } else {
+      await assert.rejects(
+        result,
+        (error) => error.code === 1 && error.stdout.includes(`link (${name}): cannot run: config`),
+        `expected a config error for ${name} with ${Object.keys(options).join(', ')}`,
+      )
+    }
+  }
+
+  const tokenFile = 'peer.token'
+  const tlsService = 'identity'
+  const ca = 'roots.pem'
+  const cert = 'server.pem'
+  const key = 'server.key'
+  await t.test('dial accepts system, file or host roots and rejects mixed sources', async () => {
+    await check('dial', { tokenFile }, true)
+    await check('dial', { tokenFile, ca }, true)
+    await check('dial', { tokenFile, tlsService }, true)
+    await check('dial', { tokenFile, ca, tlsService }, false)
+    await check('dial', { anonymous: true }, true)
+    await check('dial', { anonymous: true, tlsService }, false)
+    await check('dial', { tokenFile, credentialService: 'tokens' }, false)
+  })
+  await t.test('listen accepts a file pair or host identity and rejects mixed sources', async () => {
+    await check('listen', { tokenFile, cert, key }, true)
+    await check('listen', { credentialService: 'tokens', tlsService }, true)
+    await check('listen', { tokenFile, tlsService, cert, key }, false)
+    await check('listen', { tokenFile, tlsService, cert }, false)
+    await check('listen', { tokenFile, tlsService, key }, false)
+    await check('listen', { tokenFile }, false)
+    await check('listen', { tokenFile, cert }, false)
+    await check('listen', { tokenFile, key }, false)
+  })
+})
 
 test(
   'two independent WSS plugin rows carry RPCs in both directions and reconnect',
@@ -15,9 +73,7 @@ test(
     const pluginDir = await mkdtemp(join(tmpdir(), 'wss-plugin-'))
     t.after(() => rm(pluginDir, { recursive: true, force: true }))
     const env = await setup(t, { pluginDir })
-    await exec('go', ['build', '-o', join(env.goDir, 'link-websocket'), './cmd/link-websocket'], {
-      cwd: fileURLToPath(new URL('../', import.meta.url)),
-    })
+    await buildPlugin(env.goDir)
     const cert = join(env.dir, 'server.pem')
     const key = join(env.dir, 'server.key')
     const csr = join(env.dir, 'server.csr')
@@ -108,12 +164,18 @@ test(
     })
     const isolate = { tokens: 'local-provider' }
     function provided(transport) {
-      const { tokenFile, ...config } = transport.config
-      return { ...transport, config: { ...config, credentialService: 'tokens' }, isolate, inject: ['tokens'] }
+      const { tokenFile, ca, cert, key, ...config } = transport.config
+      return {
+        ...transport,
+        config: { ...config, credentialService: 'tokens', tlsService: 'tokens' },
+        isolate,
+        inject: ['tokens'],
+      }
     }
-    const provider = (role) => ({ ...row('tokens', 'go:test-wss-' + role, { address }), isolate })
-    await b.reload([provided(listener), provider('issuer')])
-    await a.reload([provided(dialer), provider('client'), witness('a')])
+    const provider = (role, pem) => ({ ...row('tokens', 'go:test-wss-' + role, { address, pem }), isolate })
+    const pem = async (path) => (await readFile(path)).toString('base64')
+    await b.reload([provided(listener), provider('issuer', { cert: await pem(cert), key: await pem(key) })])
+    await a.reload([provided(dialer), provider('client', { ca: await pem(env.identity.ca) }), witness('a')])
     await b.call('a')
   },
 )
