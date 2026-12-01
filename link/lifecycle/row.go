@@ -12,6 +12,7 @@ import (
 
 var ErrRevoked = errors.New("revoked")
 var ErrClosed = errors.New("closed")
+var ErrReplaced = errors.New("replaced")
 var ErrExpired = errors.New("online-expired")
 var ErrStale = errors.New("revision-conflict")
 
@@ -152,6 +153,10 @@ func (a *Attempt) activate(stage string) error {
 	return nil
 }
 
+// Interrupt cancels I/O with the first terminal decision. Controls and native
+// adapters cancel the same context. Finish publishes the event after cleanup.
+func (a *Attempt) Interrupt(cause error) { a.cancel(cause) }
+
 // Finish is called after transport and session cleanup. Only stable public
 // reason codes supplied by the adapter may enter the history.
 func (a *Attempt) Finish(reason string) {
@@ -166,6 +171,8 @@ func (a *Attempt) Finish(reason string) {
 		reason = "revoked"
 	case errors.Is(cause, ErrExpired):
 		reason = "online-expired"
+	case errors.Is(cause, ErrReplaced):
+		reason = "replaced"
 	case errors.Is(cause, ErrClosed):
 		reason = "closed"
 	case cause != nil:

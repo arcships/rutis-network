@@ -43,7 +43,9 @@ go -C link/tailscale build -o ../../plugins/go/link-tailscale ./cmd/link-tailsca
 {"id":"from-host","name":"go:link-tailscale","config":{"allowTag":"tag:rutis-controller"}}
 ```
 
-宿主订阅本机 Tailscale 可见节点的变化，按稳定节点 ID 为每台匹配的 leaf 建立一个 rutis 会话。系统模式下，发现行可以先于 `tailscaled` 启动，守护进程就绪后会自动发现 leaf。宿主会依次尝试同一 leaf 的可见地址，因此也可以连接只监听 IPv6 的双栈 leaf。leaf 默认监听自己首个 tailnet IP，逐连接使用 WhoIs 校验来源节点与标签。新增带标签的 leaf 会自动接入，改名会保留原连接，撤销标签或移出网络图会关闭对应连接。每 30 秒也会重新核对一次。本机 LocalAPI 无法确认节点状态时会关闭这些连接，恢复后重新发现。插件只需本机 LocalAPI，无需 tailnet 管理令牌或节点地址清单。要换端口，同时修改 `discover.port`、leaf 的 `listen` 和 tailnet 授权。
+宿主订阅本机 Tailscale 可见节点的变化，按稳定节点 ID 为每台匹配的 leaf 建立一个 rutis 会话。系统模式下，发现行可以先于 `tailscaled` 启动，守护进程就绪后会自动发现 leaf。宿主会依次尝试同一 leaf 的可见地址，因此也可以连接只监听 IPv6 的双栈 leaf。leaf 默认监听自己首个 tailnet IP，逐连接使用 WhoIs 校验来源节点与标签。新增带标签的 leaf 会自动接入。改名、地址顺序调整或直连与 DERP 切换时保留原连接。下次拨号按最新网络图的地址顺序尝试。每 30 秒也会重新核对一次。插件只需本机 LocalAPI，无需 tailnet 管理令牌或节点地址清单。要换端口，同时修改 `discover.port`、leaf 的 `listen` 和 tailnet 授权。
+
+在标签发现和标签监听行中，稳定节点失去所需标签或移出有效网络图时，该节点的连接分别发出一次 `ended/revoked`，其他节点继续收发。图中确认对端密钥过期时，原因为 `online-expired`。节点仍有标签但地址集合变化时，旧连接以 `closed` 结束，发现行尝试新地址。监听行在挂接等待顶替的连接前复核其来源地址。宿主可按句柄立即关闭排队候选。监听器决定撤权或顶替后，即使宿主在清理期间又请求关闭，旧连接的结束事件仍保留先前的决定。本机 LocalAPI 无法确认完整网络图时，依赖该图的连接以 `closed` 结束。日志给出本地原因，恢复后重新发现。
 
 连接建立后，集成方按 rutis 服务名调用。多个 leaf 的服务处于同一 rutis 作用域时，给需要分别调用的服务使用不同名称。rutis 0.23 的 `<连接行>:<插件>` 只寻址该行的首个会话；需要通过这个语法在指定 leaf 加载插件时，使用下面的单节点连接行。
 

@@ -12,8 +12,8 @@ github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e h1:4dAU9FXIyQktp
 github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e/go.mod h1:cEWa1LVoE5KvSD9ONXsZrj0z6KqySlCCNKHlLzbqAt4=
 github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be h1:9AeTilPcZAjCFIImctFaOjnTIavg87rW78vTPkQqLI8=
 github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be/go.mod h1:ySMOLuWl6zY27l47sB3qLNK6tF2fkHG55UZxx8oIVo4=
-github.com/arcships/rutis-network/link/lifecycle v0.1.0 h1:njwMo0VqxxqD93gImzczjb0rn9pLKWAkw+LIROt+VPs=
-github.com/arcships/rutis-network/link/lifecycle v0.1.0/go.mod h1:rdW9Pc9EtXgNwunp3oc/8VpCjxybv7gDBzBqIvxpZnM=
+github.com/arcships/rutis-network/link/lifecycle v0.1.1-0.20261201042520-48bd241e704a h1:X8gGhW2Kcsm2b2JFtoQPpr8y34Ha3dmnTsj+dM3fCmI=
+github.com/arcships/rutis-network/link/lifecycle v0.1.1-0.20261201042520-48bd241e704a/go.mod h1:rdW9Pc9EtXgNwunp3oc/8VpCjxybv7gDBzBqIvxpZnM=
 github.com/arcships/rutis-network/link/tcp v0.2.0 h1:yFJ+a0cGOowWf+DcCwYF4yYJGW59dU4cJCd6BqTrW8Y=
 github.com/arcships/rutis-network/link/tcp v0.2.0/go.mod h1:gsAw0RGHnuciYySXCG+KocUZnx9qNdcgPtsr7/cNzn4=
 github.com/arcships/rutis/go/rutis v0.23.0 h1:K9m6tbHbrHowIR3GIU8s/sP7UClJf0cAviZtlqX+wxw=

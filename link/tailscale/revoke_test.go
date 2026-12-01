@@ -69,12 +69,6 @@ func TestRevokeNamedNodeKeepsSiblingOnline(t *testing.T) {
 	}
 }
 
-type taggedTestConn struct{ net.Conn }
-
-func (taggedTestConn) RemoteAddr() net.Addr {
-	return &net.TCPAddr{IP: net.IPv4(100, 64, 0, 2), Port: 7443}
-}
-
 func TestTaggedLookupCannotCrossReauthorization(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stop()
@@ -90,7 +84,7 @@ func TestTaggedLookupCannotCrossReauthorization(t *testing.T) {
 	})}
 	left, right := net.Pipe()
 	defer right.Close()
-	listener := netutil.NewOneConnListener(taggedTestConn{left}, nil)
+	listener := netutil.NewOneConnListener(peerAddrConn{left, &net.TCPAddr{IP: net.IPv4(100, 64, 0, 2), Port: 7443}}, nil)
 	defer listener.Close()
 	queue := make(chan incomingPeer, 1)
 	go n.acceptTagged(ctx, listener, "tag:host", queue)
@@ -115,7 +109,7 @@ func TestTaggedLookupCannotCrossReauthorization(t *testing.T) {
 	select {
 	case peer, ok := <-queue:
 		if ok {
-			peer.discard("closed")
+			peer.discard(lifecycle.ErrClosed)
 			t.Fatal("lookup from the previous grant revision was admitted")
 		}
 	case <-ctx.Done():

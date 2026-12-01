@@ -98,3 +98,43 @@ func TestCancelledChildCannotDeliverOrAttach(t *testing.T) {
 		t.Fatalf("parent changed: %v", err)
 	}
 }
+
+func TestInterruptAndControlCloseKeepFirstReason(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		nativeFirst bool
+		want        string
+	}{
+		{"replacement-first", true, "replaced"},
+		{"close-first", false, "closed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := New()
+			a := row.Begin(t.Context())
+			ctrl := row.Control()
+			before, err := ctrl.WaitEvents(t.Context(), Cursor{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.nativeFirst {
+				a.Interrupt(ErrReplaced)
+			}
+			// Apply the control decision synchronously but give it no time to
+			// wait for cleanup, as a host with an expired request would.
+			wait, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := ctrl.Close(wait, before.Cursor.Instance, a.event.Connection); !errors.Is(err, context.Canceled) {
+				t.Fatalf("close before cleanup: %v", err)
+			}
+			if !tc.nativeFirst {
+				a.Interrupt(ErrReplaced)
+			}
+			a.Complete(nil)
+			a.Complete(nil)
+			after, err := ctrl.WaitEvents(t.Context(), before.Cursor)
+			if err != nil || len(after.Active) != 0 || len(after.Events) != 1 || after.Events[0].Stage != "ended" || after.Events[0].Reason != tc.want {
+				t.Fatalf("after cleanup: %+v, %v", after, err)
+			}
+		})
+	}
+}

@@ -316,16 +316,6 @@ func (n *tailnet) dialLoop(ctx, row context.Context, sessions tcp.Sessions, host
 	}
 }
 
-var errReplaced = errors.New("replaced")
-
-func finishListenerAttempt(a *lifecycle.Attempt, err error) {
-	if errors.Is(err, errReplaced) {
-		a.Finish("replaced")
-		return
-	}
-	a.Complete(err)
-}
-
 func (n *tailnet) accept(row context.Context, sessions tcp.Sessions, listener net.Listener, allowed string) {
 	ctx, cancelAll := context.WithCancel(row)
 	closeListener := sync.OnceFunc(func() { listener.Close() })
@@ -366,20 +356,18 @@ func (n *tailnet) accept(row context.Context, sessions tcp.Sessions, listener ne
 			continue
 		}
 		if stopPrevious != nil {
-			stopPrevious(errReplaced)
+			stopPrevious(lifecycle.ErrReplaced)
 			sessionsRunning.Wait()
 		}
-		peerCtx, stop := context.WithCancelCause(a)
 		if !n.independent {
-			stopPrevious = stop
+			stopPrevious = a.Interrupt
 		}
 		sessionsRunning.Go(func() {
-			defer stop(nil)
-			err := n.carry(peerCtx, row, sessions, &verifiedConn{conn, node}, allowed)
-			finishListenerAttempt(a, err)
-			if err != nil && peerCtx.Err() == nil {
+			err := n.carry(a, row, sessions, &verifiedConn{conn, node}, allowed)
+			if err != nil && a.Err() == nil {
 				fmt.Fprintln(os.Stderr, "link/tailscale session:", err)
 			}
+			a.Complete(err)
 		})
 	}
 }

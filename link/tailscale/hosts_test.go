@@ -212,8 +212,10 @@ func exerciseSameNodeStreams(t *testing.T, control *testcontrol.Server) {
 	server := openNode("multi-server")
 	client := openNode("multi-client")
 	const tag = "tag:multi-client"
+	var clientID tailcfg.StableNodeID
 	for _, peer := range control.AllNodes() {
 		if peer.Hostinfo.Hostname() == "multi-client" {
+			clientID = peer.StableID
 			peer.Tags = []string{tag}
 			control.UpdateNode(peer)
 		}
@@ -221,7 +223,7 @@ func exerciseSameNodeStreams(t *testing.T, control *testcontrol.Server) {
 	var ip netip.Addr
 	for deadline := time.Now().Add(20 * time.Second); ; {
 		s, err := server.status(t.Context())
-		if err == nil && len(taggedPeers(s, tag)) == 1 {
+		if err == nil && taggedPeers(s, tag).peer(clientID).cause == nil {
 			ip = s.TailscaleIPs[0]
 			break
 		}

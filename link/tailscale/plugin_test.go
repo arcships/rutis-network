@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis-network/link/tcp"
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
@@ -94,23 +95,26 @@ func TestTaggedPeers(t *testing.T) {
 	ips := []netip.Addr{ip, netip.MustParseAddr("fd7a:115c:a1e0::10")}
 	p := ipnstate.PeerStatus{ID: "worker", TailscaleIPs: ips, InNetworkMap: true, Tags: &tags}
 	s := &ipnstate.Status{Self: &ipnstate.PeerStatus{ID: "self"}, Peer: map[key.NodePublic]*ipnstate.PeerStatus{{}: &p}}
-	if got := taggedPeers(s, tag); len(got) != 1 || !slices.Equal(got[p.ID], ips) {
+	if got := taggedPeers(s, tag).peer("worker"); got.cause != nil || !slices.Equal(got.addresses, ips) {
 		t.Fatalf("tagged worker missing: %v", got)
 	}
-	for _, change := range []func(*ipnstate.PeerStatus){
-		func(p *ipnstate.PeerStatus) { p.InNetworkMap = false },
-		func(p *ipnstate.PeerStatus) { p.ID = "self" },
-		func(p *ipnstate.PeerStatus) { p.ID = "" },
-		func(p *ipnstate.PeerStatus) { p.Tags = nil },
-		func(p *ipnstate.PeerStatus) { p.Expired = true },
-		func(p *ipnstate.PeerStatus) { expired := time.Now().Add(-time.Second); p.KeyExpiry = &expired },
-		func(p *ipnstate.PeerStatus) { p.TailscaleIPs = nil },
+	for _, tc := range []struct {
+		change func(*ipnstate.PeerStatus)
+		cause  error
+	}{
+		{func(p *ipnstate.PeerStatus) { p.InNetworkMap = false }, lifecycle.ErrRevoked},
+		{func(p *ipnstate.PeerStatus) { p.ID = "self" }, lifecycle.ErrRevoked},
+		{func(p *ipnstate.PeerStatus) { p.ID = "" }, lifecycle.ErrRevoked},
+		{func(p *ipnstate.PeerStatus) { p.Tags = nil }, lifecycle.ErrRevoked},
+		{func(p *ipnstate.PeerStatus) { p.Expired = true }, lifecycle.ErrExpired},
+		{func(p *ipnstate.PeerStatus) { expired := time.Now().Add(-time.Second); p.KeyExpiry = &expired }, lifecycle.ErrExpired},
+		{func(p *ipnstate.PeerStatus) { p.TailscaleIPs = nil }, lifecycle.ErrClosed},
 	} {
 		peer := p
-		change(&peer)
+		tc.change(&peer)
 		s.Peer[key.NodePublic{}] = &peer
-		if got := taggedPeers(s, tag); len(got) != 0 {
-			t.Errorf("unexpected discovered peer %v", got)
+		if got := taggedPeers(s, tag).peer("worker"); got.cause != tc.cause || len(got.addresses) != 0 {
+			t.Errorf("worker admission %+v, want %v", got, tc.cause)
 		}
 	}
 }
@@ -299,7 +303,7 @@ func TestDiscoveryIsolatesPeerShutdown(t *testing.T) {
 	defer otherA.Close()
 	connB, otherB := net.Pipe()
 	defer otherB.Close()
-	n := &tailnet{api: client, dialIP: func(_ context.Context, host string, _ uint16) (net.Conn, error) {
+	n := &tailnet{api: client, tagged: true, life: lifecycle.New(), dialIP: func(_ context.Context, host string, _ uint16) (net.Conn, error) {
 		if host == ipA.String() {
 			return connA, nil
 		}
@@ -334,7 +338,8 @@ func TestDiscoveryIsolatesPeerShutdown(t *testing.T) {
 	}}
 	var workers sync.WaitGroup
 	workers.Go(func() { n.runTagged(ctx, sessions, tag, defaultPort, nil) })
-	defer func() { close(release); stop(); workers.Wait() }()
+	resume := sync.OnceFunc(func() { close(release) })
+	defer func() { resume(); stop(); workers.Wait() }()
 	send := func(conn net.Conn, id byte, received <-chan struct{}) {
 		t.Helper()
 		deadline, _ := ctx.Deadline()
@@ -349,6 +354,10 @@ func TestDiscoveryIsolatesPeerShutdown(t *testing.T) {
 		}
 	}
 	send(otherA, 'A', receivingA)
+	before, err := n.life.Control().WaitEvents(ctx, lifecycle.Cursor{})
+	if err != nil || len(before.Active) != 1 {
+		t.Fatalf("active discovery attempts: %+v, %v", before, err)
+	}
 	close(changed)
 	select {
 	case err := <-endingA:
@@ -359,4 +368,6 @@ func TestDiscoveryIsolatesPeerShutdown(t *testing.T) {
 		t.Fatal("revocation did not interrupt A's receive")
 	}
 	send(otherB, 'B', receivingB)
+	resume()
+	waitForEnd(t, ctx, n.life.Control(), before.Cursor, before.Active[0].Connection, "revoked")
 }
