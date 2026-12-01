@@ -35,8 +35,7 @@ func (cfg CloudConfig) registration() *wire.Registration {
 func (c *Client) resolve(parent context.Context, conn *grpc.ClientConn) (*wire.Route, error) {
 	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
 	defer cancel()
-	cfg := c.config.Cloud
-	authCtx, err := cfg.authContext(ctx)
+	authCtx, err := c.directoryContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +67,7 @@ func (c *Client) nearest(parent context.Context, regions []*wire.RegionEndpoint)
 		go func() {
 			name := ""
 			if validAddress(r.Address) && label(r.ServerName) && label(r.Name) {
-				conn, err := dial(c.config.Identity, r.Address, r.ServerName, c.config.Cloud.BearerFile == "")
+				conn, err := c.dialTLS(ctx, r.Address, r.ServerName)
 				if err == nil {
 					defer conn.Close()
 					if _, err := wire.NewCloudRelayClient(conn).Ping(ctx, &wire.Probe{}); err == nil {
@@ -92,8 +91,25 @@ func (c *Client) nearest(parent context.Context, regions []*wire.RegionEndpoint)
 	return ""
 }
 
-func (cfg *CloudConfig) authContext(ctx context.Context) (context.Context, error) {
+func (c *Client) bearerContext(ctx context.Context) (context.Context, error) {
+	check, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	token, err := c.acquire(check, c.config.Address)
+	if check.Err() != nil {
+		return nil, check.Err()
+	}
+	if err != nil || !validBearer(token) {
+		return nil, status.Error(codes.Unauthenticated, "credential unavailable")
+	}
+	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token), nil
+}
+
+func (c *Client) directoryContext(ctx context.Context) (context.Context, error) {
+	cfg := c.config.Cloud
 	authCtx := metadata.NewOutgoingContext(ctx, nil)
+	if c.acquire != nil {
+		return c.bearerContext(authCtx)
+	}
 	if cfg.BearerFile != "" {
 		token, err := os.ReadFile(cfg.BearerFile)
 		value := strings.TrimSpace(string(token))
@@ -140,7 +156,7 @@ func (c *Client) refreshRegistration(ctx context.Context, conn *grpc.ClientConn,
 		case <-timer.C:
 		}
 		call, cancel := context.WithTimeout(ctx, 3*time.Second)
-		auth, err := c.config.Cloud.authContext(call)
+		auth, err := c.directoryContext(call)
 		if err == nil {
 			var current *wire.Member
 			current, err = wire.NewCloudClient(conn).Register(auth, c.registration())

@@ -40,6 +40,22 @@ func closeFrame(reason tcp.CloseReason) []byte {
 	return websocket.FormatCloseMessage(code, text)
 }
 
+// The remote close text belongs to Near.End. History only contains the wire decision.
+func finishAttempt(a *lifecycle.Attempt, err error) {
+	var closeErr *websocket.CloseError
+	if errors.As(err, &closeErr) {
+		switch closeErr.Code {
+		case 4002:
+			a.Finish("replaced")
+			return
+		case 4003:
+			a.Finish("rejected")
+			return
+		}
+	}
+	a.Complete(err)
+}
+
 func serveSession(parent, row context.Context, conn *websocket.Conn, sessions tcp.Sessions, interval time.Duration) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)

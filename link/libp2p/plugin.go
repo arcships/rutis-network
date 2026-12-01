@@ -347,14 +347,18 @@ func (c *control) listen(ctx context.Context, h host.Host) error {
 	c.mu.Lock()
 	h.SetStreamHandler(c.protocol(), func(s network.Stream) {
 		if s.Conn().RemotePeer() != c.opts.allowed {
+			attempt := c.life.Begin(ctx)
 			_ = s.ResetWithError(network.StreamGated)
+			attempt.Finish("admission-denied")
 			return
 		}
 		select {
 		case <-slot:
 			defer func() { slot <- struct{}{} }()
 		default:
+			attempt := c.life.Begin(ctx)
 			_ = s.ResetWithError(network.StreamResourceLimitExceeded)
+			attempt.Finish("busy")
 			return
 		}
 		if ctx.Err() != nil {

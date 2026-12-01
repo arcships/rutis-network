@@ -100,7 +100,23 @@ internal suspend fun exchange(config: JsonObject, dir: File) {
             check(remote.count() == 1)
             check(attempts.get() == 1)
             File(dir, "kotlin.done").writeText("ok")
-            while (!File(dir, "stop").exists()) delay(25)
+            while (!File(dir, "stop").exists()) {
+                if (File(dir, "revoke-A").exists() && !File(dir, "A-ended").exists()) {
+                    val before = row.events()
+                    val active = checkNotNull(before.active)
+                    row.setGrant(before.cursor.instance, before.revision, false)
+                    val after = row.events(before.cursor)
+                    check(after.active == null && after.events.count { it.connection == active && it.stage == "ended" && it.reason == "revoked" } == 1)
+                    check(attempts.get() == 1)
+                    File(dir, "A-ended").writeText("ok")
+                }
+                if (File(dir, "check-B").exists() && !File(dir, "B-passed").exists()) {
+                    check(remote.reflect("sibling-after-revoke") == "sibling-after-revoke")
+                    check(remote.count() == 2 && attempts.get() == 1 && row.events().active != null)
+                    File(dir, "B-passed").writeText("ok")
+                }
+                delay(25)
+            }
         }
     } finally {
         app.stop()

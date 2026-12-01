@@ -114,7 +114,11 @@ func (c *control) run(ctx context.Context, opts settings) {
 		if errors.Is(context.Cause(a), lifecycle.ErrRevoked) {
 			err = errDenied
 		}
-		a.Complete(err)
+		if errors.Is(err, errDenied) {
+			a.Finish(errDenied.Error())
+		} else {
+			a.Complete(err)
+		}
 		if ctx.Err() != nil {
 			return
 		}

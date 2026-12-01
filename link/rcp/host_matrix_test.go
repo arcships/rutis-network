@@ -23,22 +23,17 @@ func TestRCPHostMatrix(t *testing.T) {
 	if host == "" {
 		t.Fatal("RUTIS_HOST missing")
 	}
-	bin := t.TempDir()
-	for name, src := range map[string]string{"link-rcp": "./cmd/link-rcp", "rcp-witness": "./testdata/witness"} {
-		if out, err := exec.Command("go", "build", "-o", filepath.Join(bin, name), src).CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v: %s", name, err, out)
-		}
-	}
+	bin := buildHostPlugins(t)
 	for _, pair := range [][2]string{{"kotlin", "go"}, {"swift", "go"}, {"swift", "kotlin"}} {
 		for _, path := range []string{"direct", "relay"} {
 			t.Run(pair[0]+"-"+pair[1]+"/"+path, func(t *testing.T) {
-				runHostPair(t, cp, host, bin, pair, path)
+				runHostPair(t, cp, host, bin, pair, path, "", "")
 			})
 		}
 	}
 }
 
-func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string) {
+func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path, siblings, role string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
@@ -148,6 +143,9 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 				cmd.Dir = "swift-host"
 			}
 		}
+		if siblings != "" && lang == "swift" {
+			cmd = exec.CommandContext(ctx, "xcrun", "xctest", "-XCTest", "RutisRCPHostTests.InteropTests/testHostPeer", os.Getenv("RCP_XCTEST_BUNDLE"))
+		}
 		cmd.Env = append(os.Environ(), "RCP_FIXTURE="+file)
 		return start(cmd)
 	}
@@ -255,6 +253,27 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 		}
 		return true
 	})
+	if siblings != "" {
+		mark := func(dir, name string) {
+			if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		seen := func(name string) bool { _, err := os.Stat(filepath.Join(siblings, name)); return err == nil }
+		mark(siblings, role+"-ready")
+		wait(func() bool { return seen("A-ready") && seen("B-ready") })
+		if role == "A" {
+			mark(dir, "revoke-A")
+			wait(func() bool { return marked("A-ended") })
+			mark(siblings, "revoked")
+			wait(func() bool { return seen("isolated") })
+		} else {
+			wait(func() bool { return seen("revoked") })
+			mark(dir, "check-B")
+			wait(func() bool { return marked("B-passed") })
+			mark(siblings, "isolated")
+		}
+	}
 	stopMobile()
 	if goHost != nil {
 		goHost.Process.Signal(os.Interrupt)
@@ -266,6 +285,40 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 			}
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
+		}
+	}
+}
+
+func buildHostPlugins(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	for name, src := range map[string]string{"link-rcp": "./cmd/link-rcp", "rcp-witness": "./testdata/witness"} {
+		if out, err := exec.Command("go", "build", "-o", filepath.Join(bin, name), src).CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v: %s", name, err, out)
+		}
+	}
+	return bin
+}
+
+func TestMobileHostRevokeKeepsSiblingOnline(t *testing.T) {
+	if os.Getenv("RCP_XCTEST_BUNDLE") == "" {
+		t.Skip("run the macOS RCP host matrix")
+	}
+	if os.Getenv("RCP_HOST_KOTLIN_CLASSPATH") == "" || os.Getenv("RUTIS_HOST") == "" {
+		t.Fatal("incomplete desktop host fixture")
+	}
+	bin := buildHostPlugins(t)
+	for _, lang := range []string{"kotlin", "swift"} {
+		for _, path := range []string{"direct", "relay"} {
+			t.Run(lang+"/"+path, func(t *testing.T) {
+				siblings := t.TempDir()
+				for _, role := range []string{"A", "B"} {
+					t.Run(role, func(t *testing.T) {
+						t.Parallel()
+						runHostPair(t, os.Getenv("RCP_HOST_KOTLIN_CLASSPATH"), os.Getenv("RUTIS_HOST"), bin, [2]string{lang, "go"}, path, siblings, role)
+					})
+				}
+			})
 		}
 	}
 }

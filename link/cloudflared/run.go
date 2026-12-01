@@ -22,21 +22,31 @@ import (
 
 func loopback(port int) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) }
 
+var errCredentials = errors.New("invalid-credentials")
+
+func finishAttempt(a *lifecycle.Attempt, err error) {
+	if errors.Is(err, errCredentials) {
+		a.Finish("invalid-credentials")
+		return
+	}
+	a.Complete(err)
+}
+
 func readSecret(path string) (string, error) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("invalid-credentials")
+		return "", errCredentials
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return "", errors.New("invalid-credentials")
+		return "", errCredentials
 	}
 	defer file.Close()
 	const limit = 16 << 10
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	value := strings.TrimSpace(string(data))
 	if err != nil || len(data) > limit || value == "" || strings.ContainsAny(value, "\r\n\x00") {
-		return "", errors.New("invalid-credentials")
+		return "", errCredentials
 	}
 	return value, nil
 }
@@ -54,7 +64,7 @@ func (c *control) accessCredentials(ctx context.Context, p profile) (string, str
 			return "", "", ctx.Err()
 		}
 		if err != nil || !validSecret(id) || !validSecret(secret) {
-			return "", "", errors.New("invalid-credentials")
+			return "", "", errCredentials
 		}
 		return id, secret, nil
 	}
@@ -245,7 +255,7 @@ func (c *control) stream(ctx context.Context, conn net.Conn, binary string, p pr
 		return err
 	}
 	ctx = a
-	defer func() { a.Complete(result) }()
+	defer func() { finishAttempt(a, result) }()
 	id, secret, err := c.accessCredentials(ctx, p)
 	if err != nil {
 		return err
@@ -397,7 +407,7 @@ func (c *control) runConnector(ctx context.Context, binary string) (resultErr er
 		return err
 	}
 	ctx = a
-	defer func() { a.Complete(resultErr) }()
+	defer func() { finishAttempt(a, resultErr) }()
 	metricsPort := 0
 	if c.cfg.MetricsPort != nil {
 		metricsPort = *c.cfg.MetricsPort
@@ -412,7 +422,7 @@ func (c *control) runConnector(ctx context.Context, binary string) (resultErr er
 			return acquireErr
 		}
 		if err != nil || !validSecret(token) {
-			return errors.New("invalid-credentials")
+			return errCredentials
 		}
 		cmd.Env = append(cmd.Env, "TUNNEL_TOKEN="+token)
 	} else if _, err := readSecret(c.cfg.TunnelTokenFile); err != nil {

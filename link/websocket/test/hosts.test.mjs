@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -108,12 +108,18 @@ test(
     })
     const isolate = { tokens: 'local-provider' }
     function provided(transport) {
-      const { tokenFile, ...config } = transport.config
-      return { ...transport, config: { ...config, credentialService: 'tokens' }, isolate, inject: ['tokens'] }
+      const { tokenFile, ca, cert, key, ...config } = transport.config
+      return {
+        ...transport,
+        config: { ...config, credentialService: 'tokens', tlsService: 'tokens' },
+        isolate,
+        inject: ['tokens'],
+      }
     }
-    const provider = (role) => ({ ...row('tokens', 'go:test-wss-' + role, { address }), isolate })
-    await b.reload([provided(listener), provider('issuer')])
-    await a.reload([provided(dialer), provider('client'), witness('a')])
+    const provider = (role, pem) => ({ ...row('tokens', 'go:test-wss-' + role, { address, pem }), isolate })
+    const pem = async (path) => (await readFile(path)).toString('base64')
+    await b.reload([provided(listener), provider('issuer', { cert: await pem(cert), key: await pem(key) })])
+    await a.reload([provided(dialer), provider('client', { ca: await pem(env.identity.ca) }), witness('a')])
     await b.call('a')
   },
 )

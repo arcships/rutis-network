@@ -49,6 +49,10 @@ matrix() {
 # The first matrix must run on the desktop even in a simulator-configured shell.
 unset RCP_SIMULATOR_PEER
 matrix
+if [ "$(uname -s)" = Darwin ]; then
+    RCP_XCTEST_BUNDLE="$(swift build -c release --package-path "$RCP_SWIFT_HOST" --show-bin-path)/RutisRCPHostPackageTests.xctest" \
+        sh scripts/in-go-module.sh link/rcp go test -mod=readonly -race -count=1 -v -run '^TestMobileHostRevokeKeepsSiblingOnline$' .
+fi
 adb -s "$RCP_ANDROID_SERIAL" install -r "$kotlin/android-host/build/outputs/apk/androidTest/debug/android-host-debug-androidTest.apk"
 (cd "$RCP_SWIFT_HOST" && xcodebuild -scheme RutisRCPHost -configuration Release \
     -destination "platform=iOS Simulator,id=$RCP_IOS_UDID" -derivedDataPath "$build/derived" \

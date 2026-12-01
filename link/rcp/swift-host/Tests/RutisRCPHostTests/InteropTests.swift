@@ -80,6 +80,27 @@ final class InteropTests: XCTestCase {
             XCTAssertEqual(attempts.count, 1)
             try Data("ok".utf8).write(to: dir.appendingPathComponent("swift.done"))
             while !FileManager.default.fileExists(atPath: dir.appendingPathComponent("stop").path) {
+                func flag(_ name: String) -> URL { dir.appendingPathComponent(name) }
+                if FileManager.default.fileExists(atPath: flag("revoke-A").path) && !FileManager.default.fileExists(atPath: flag("A-ended").path) {
+                    let before = await row.events()
+                    let active = try XCTUnwrap(before.active)
+                    try await row.setGrant(instance: before.cursor.instance, revision: before.revision, allow: false)
+                    let after = await row.events(after: before.cursor)
+                    XCTAssertNil(after.active)
+                    XCTAssertEqual(after.events.filter { $0.connection == active && $0.stage == "ended" && $0.reason == "revoked" }.count, 1)
+                    XCTAssertEqual(attempts.count, 1)
+                    try Data().write(to: flag("A-ended"))
+                }
+                if FileManager.default.fileExists(atPath: flag("check-B").path) && !FileManager.default.fileExists(atPath: flag("B-passed").path) {
+                    let echoed = try await client.call("reflect", values: ["sibling-after-revoke"], as: String.self)
+                    let count = try await client.call("count", values: [], as: Int.self)
+                    let current = await row.events()
+                    XCTAssertEqual(echoed, "sibling-after-revoke")
+                    XCTAssertEqual(count, 2)
+                    XCTAssertNotNil(current.active)
+                    XCTAssertEqual(attempts.count, 1)
+                    try Data().write(to: flag("B-passed"))
+                }
                 try await Task.sleep(for: .milliseconds(25))
             }
         } catch { await app.stop(); throw error }

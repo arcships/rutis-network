@@ -6,6 +6,8 @@ Install `link-websocket` on both hosts. B runs `go:link-websocket-listen`. A run
 
 A credential service implements only the method its row calls: `acquire(address)` on dial or `redeem(path, token)` on listen. File-backed dialers reread `tokenFile` on every attempt and listeners reread it for each new Upgrade. Replace the file atomically on both ends. Unreadable or malformed files deny new connections. Already admitted sessions keep their grant.
 
+To supply TLS material from the host, set `tlsService` to a local service name. Declare the name in the link row's `inject` and give the link and provider the same `isolate` label for that name. The provider implements `material(role, address)` and returns PEM bytes. A WSS listener requests `{cert, key}` for its configured URL on each handshake. A WSS dialer requests `{ca}` for the destination URL on each attempt. Certificate chain and hostname verification still apply. Choose either this service or TLS files. The bearer service and the TLS service may share a name.
+
 ## Configure the two hosts
 
 1. Build from the repository root. Install the resulting binary in the directory configured by `runtimes.go.dir` on both hosts.

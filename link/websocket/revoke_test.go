@@ -2,6 +2,7 @@ package wslink
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis-network/link/tcp"
@@ -115,7 +116,9 @@ func TestDialResumesAfterReauthorizationAndTemporaryProviderFailure(t *testing.T
 	}}
 	done := make(chan error, 1)
 	go func() {
-		done <- runDial(ctx, ctx, life, address, "", provider, srv.Client().Transport.(*http.Transport).TLSClientConfig, sessions)
+		done <- runDial(ctx, ctx, life, address, "", provider, func(context.Context) (*tls.Config, error) {
+			return srv.Client().Transport.(*http.Transport).TLSClientConfig, nil
+		}, sessions)
 	}()
 	select {
 	case err := <-done:
