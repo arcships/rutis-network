@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -73,11 +74,14 @@ func waitForEnd(t *testing.T, ctx context.Context, ctrl *lifecycle.Control, curs
 func TestTaggedMembershipEnds(t *testing.T) {
 	for _, tc := range []struct{ change, reason string }{
 		{"tag-removed", "revoked"},
+		{"withdrawal-then-close", "revoked"},
 		{"expired", "online-expired"},
 		{"new-address", "closed"},
 		{"daemon-unavailable", "closed"},
 		{"queued-tag-removed", "revoked"},
 		{"queued-old-address", "closed"},
+		{"queued-control-close", "closed"},
+		{"queued-host-revoke", "revoked"},
 	} {
 		t.Run(tc.change, func(t *testing.T) { testMemberEnd(t, tc.change, tc.reason) })
 	}
@@ -132,7 +136,8 @@ func testMemberEnd(t *testing.T, change, reason string) {
 			http.NotFound(w, r)
 		}
 	})
-	pending := change == "queued-tag-removed" || change == "queued-old-address"
+	pending := strings.HasPrefix(change, "queued-")
+	holdFirstEnd := pending || change == "withdrawal-then-close"
 	n := &tailnet{api: api, life: lifecycle.New(), tagged: true, independent: !pending}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -147,7 +152,7 @@ func testMemberEnd(t *testing.T, change, reason string) {
 		return tcp.Near{
 			Receive: func(_ context.Context, p []byte) error { return far.Send(p) },
 			End: func(context.Context, tcp.CloseReason) error {
-				if first && pending {
+				if first && holdFirstEnd {
 					close(ending)
 					select {
 					case <-release:
@@ -214,7 +219,36 @@ func testMemberEnd(t *testing.T, change, reason string) {
 			t.Fatalf("missing queued candidate: %+v", batch)
 		}
 	}
-	close(changed)
+	// Commit a control decision without waiting for the old Near.End to
+	// finish. Its later cleanup must retain the first terminal reason.
+	noWait, cancelWait := context.WithCancel(ctx)
+	cancelWait()
+	switch change {
+	case "queued-control-close":
+		wait, cancel := context.WithTimeout(ctx, time.Second)
+		err := ctrl.Close(wait, before.Cursor.Instance, target)
+		cancel()
+		if err != nil {
+			t.Fatalf("closing queued candidate while old Near.End is blocked: %v", err)
+		}
+	case "queued-host-revoke":
+		if _, err := ctrl.Revoke(noWait, before.Cursor.Instance, "A", before.Revision); !errors.Is(err, context.Canceled) {
+			t.Fatalf("revoke while old Near.End is blocked: %v", err)
+		}
+	case "withdrawal-then-close":
+		close(changed)
+		select {
+		case <-ending:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		if err := ctrl.Close(noWait, before.Cursor.Instance, idA); !errors.Is(err, context.Canceled) {
+			t.Fatalf("close while revoked Near.End is blocked: %v", err)
+		}
+		resume()
+	default:
+		close(changed)
+	}
 	waitForEnd(t, ctx, ctrl, before.Cursor, target, reason)
 	stream.SetReadDeadline(time.Now().Add(time.Second))
 	if _, err := stream.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
@@ -232,4 +266,92 @@ func testMemberEnd(t *testing.T, change, reason string) {
 	if got := opens.Load(); got != 2 {
 		t.Fatalf("sessions.open called %d times, want 2", got)
 	}
+}
+
+func TestTaggedDiscoveryUsesCurrentAddressOrderOnReconnect(t *testing.T) {
+	const tag = "tag:worker"
+	v4 := netip.MustParseAddr("100.64.0.2")
+	v6 := netip.MustParseAddr("fd7a:115c:a1e0::2")
+	sibling := netip.MustParseAddr("100.64.0.3")
+	keyA, keyB := key.NewNode().Public(), key.NewNode().Public()
+	tags := views.SliceOf([]string{tag})
+	changed := make(chan struct{})
+	api := testLocalAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/localapi/v0/watch-ipn-bus":
+			serveTestNotification(w, r, changed, ipn.Notify{PeersChanged: []*tailcfg.Node{{ID: 1}}})
+		case "/localapi/v0/status":
+			a := &ipnstate.PeerStatus{ID: "A", InNetworkMap: true, Tags: &tags, TailscaleIPs: []netip.Addr{v4, v6}}
+			peers := map[key.NodePublic]*ipnstate.PeerStatus{keyA: a}
+			select {
+			case <-changed:
+				a.TailscaleIPs = []netip.Addr{v6, v4}
+				peers[keyB] = &ipnstate.PeerStatus{ID: "B", InNetworkMap: true, Tags: &tags, TailscaleIPs: []netip.Addr{sibling}}
+			default:
+			}
+			json.NewEncoder(w).Encode(ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{ID: "host"}, TailscaleIPs: []netip.Addr{v4.Prev()}, Peer: peers})
+		case "/localapi/v0/whois":
+			addr, err := netip.ParseAddrPort(r.URL.Query().Get("addr"))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			ip := addr.Addr()
+			id := tailcfg.StableNodeID("A")
+			if ip == sibling {
+				id = "B"
+			}
+			node := &tailcfg.Node{StableID: id, Tags: []string{tag}, Addresses: []netip.Prefix{netip.PrefixFrom(ip, ip.BitLen())}}
+			json.NewEncoder(w).Encode(apitype.WhoIsResponse{Node: node})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	type dial struct {
+		ip   string
+		peer net.Conn
+	}
+	calls := make(chan dial)
+	n := &tailnet{api: api, life: lifecycle.New(), tagged: true, dialIP: func(ctx context.Context, host string, _ uint16) (net.Conn, error) {
+		local, remote := net.Pipe()
+		select {
+		case calls <- dial{host, remote}:
+			return local, nil
+		case <-ctx.Done():
+			local.Close()
+			remote.Close()
+			return nil, ctx.Err()
+		}
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		n.runTagged(ctx, streamEchoService(make(chan struct{}, 3)), tag, defaultPort, nil)
+	}()
+	defer func() { cancel(); <-done }()
+	next := func(want netip.Addr) net.Conn {
+		t.Helper()
+		select {
+		case call := <-calls:
+			t.Cleanup(func() { call.peer.Close() })
+			if call.ip != want.String() {
+				t.Fatalf("dialed %s, want %s", call.ip, want)
+			}
+			return call.peer
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return nil
+		}
+	}
+	first := next(v4)
+	checkStreamEcho(t, first, 'a')
+	close(changed)
+	// B is only scheduled after the updated map has been reconciled.
+	b := next(sibling)
+	checkStreamEcho(t, b, 'b')
+	checkStreamEcho(t, first, 'A')
+	first.Close()
+	checkStreamEcho(t, next(v6), 'R')
+	checkStreamEcho(t, b, 'B')
 }

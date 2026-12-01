@@ -15,6 +15,7 @@ import (
 	"github.com/arcships/rutis-network/link/tcp"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/syncs"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/views"
 )
@@ -170,21 +171,52 @@ func (p *incomingPeer) check(member taggedPeer) error {
 }
 
 func (p *incomingPeer) discard(cause error) {
+	p.attempt.Interrupt(cause)
 	p.conn.Close()
-	finishListenerAttempt(p.attempt, cause)
+	p.attempt.Complete(cause)
 }
 
 type peerRun struct {
 	addresses []netip.Addr
 	cancel    context.CancelCauseFunc
 	// Keep only the newest admitted connection while the previous session ends.
-	pending *incomingPeer
+	pending     *incomingPeer
+	stopPending func() bool
+}
+
+// While queued, the candidate owns no session. Its control handle can finish
+// immediately, even while the event loop reads the map or the old Near ends.
+func (r *peerRun) queue(p *incomingPeer) {
+	done := make(chan struct{})
+	stop := context.AfterFunc(p.attempt, func() {
+		defer close(done)
+		p.discard(context.Cause(p.attempt))
+	})
+	r.pending = p
+	r.stopPending = func() bool {
+		if stop() {
+			return true
+		}
+		<-done
+		return false
+	}
+}
+
+// Transfer cleanup to the next owner, or join the cancellation that won.
+func (r *peerRun) takePending() *incomingPeer {
+	p := r.pending
+	if p != nil {
+		if !r.stopPending() {
+			p = nil
+		}
+		r.pending, r.stopPending = nil, nil
+	}
+	return p
 }
 
 func (r *peerRun) discardPending(cause error) {
-	if r.pending != nil {
-		r.pending.discard(cause)
-		r.pending = nil
+	if p := r.takePending(); p != nil {
+		p.discard(cause)
 	}
 }
 
@@ -226,26 +258,35 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 		}
 		background.Wait()
 	}()
+	// The owner publishes immutable maps. Each retry reads the current address
+	// preference without interrupting a stream on the same set of addresses.
+	var members syncs.AtomicValue[tagMembership]
 	start := func(key runKey, ips []netip.Addr, peer *incomingPeer) {
 		id := key.id
-		parent := ctx
-		if peer != nil {
-			parent = peer.attempt
+		run := &peerRun{addresses: ips}
+		var runCtx context.Context
+		if peer == nil {
+			runCtx, run.cancel = context.WithCancelCause(ctx)
+		} else {
+			runCtx, run.cancel = peer.attempt, peer.attempt.Interrupt
 		}
-		peerCtx, stop := context.WithCancelCause(parent)
-		active[key] = &peerRun{addresses: ips, cancel: stop}
+		active[key] = run
 		background.Go(func() {
-			defer stop(nil)
 			if peer == nil {
-				n.dialLoop(peerCtx, row, sessions, string(id), func(attempt context.Context) (net.Conn, error) {
-					return n.dialPeer(attempt, id, ips, port, tag)
+				defer run.cancel(nil)
+				n.dialLoop(runCtx, row, sessions, string(id), func(attempt context.Context) (net.Conn, error) {
+					member := members.Load().peer(id)
+					if member.cause != nil {
+						return nil, member.cause
+					}
+					return n.dialPeer(attempt, id, member.addresses, port, tag)
 				})
 			} else {
-				err := n.carry(peerCtx, row, sessions, peer.conn, string(id))
-				finishListenerAttempt(peer.attempt, err)
-				if err != nil && peerCtx.Err() == nil {
+				err := n.carry(runCtx, row, sessions, peer.conn, string(id))
+				if err != nil && runCtx.Err() == nil {
 					fmt.Fprintln(os.Stderr, "link/tailscale session:", err)
 				}
+				peer.attempt.Complete(err)
 			}
 			select {
 			case finished <- key:
@@ -253,7 +294,6 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 			}
 		})
 	}
-	var members tagMembership
 	refresh := func() {
 		check, end := context.WithTimeout(ctx, 5*time.Second)
 		s, err := n.status(check)
@@ -264,9 +304,9 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "link/tailscale discovery:", err)
 		}
-		members = taggedPeers(s, tag)
+		next := taggedPeers(s, tag)
 		for key, run := range active {
-			member := members.peer(key.id)
+			member := next.peer(key.id)
 			if member.cause != nil {
 				run.cancel(member.cause)
 			} else if !sameAddresses(member.addresses, run.addresses) {
@@ -274,10 +314,11 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 			}
 			run.checkPending(member)
 		}
+		members.Store(next)
 		if listener != nil {
 			return
 		}
-		for id, member := range members {
+		for id, member := range next {
 			key := runKey{id: id}
 			if _, ok := active[key]; ok || member.cause != nil {
 				continue
@@ -300,16 +341,17 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 		case key := <-finished:
 			run := active[key]
 			delete(active, key)
-			member := members.peer(key.id)
+			member := members.Load().peer(key.id)
 			run.checkPending(member)
-			if member.cause == nil && (listener == nil || run.pending != nil) {
-				start(key, member.addresses, run.pending)
+			pending := run.takePending()
+			if member.cause == nil && (listener == nil || pending != nil) {
+				start(key, member.addresses, pending)
 			}
 		case peer, ok := <-incoming:
 			if !ok {
 				return
 			}
-			member := members.peer(peer.id)
+			member := members.Load().peer(peer.id)
 			if err := peer.check(member); err != nil {
 				peer.discard(err)
 				continue
@@ -319,9 +361,9 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 				key.attempt = peer.attempt
 			}
 			if previous := active[key]; previous != nil {
-				previous.cancel(errReplaced)
-				previous.discardPending(errReplaced)
-				previous.pending = &peer
+				previous.cancel(lifecycle.ErrReplaced)
+				previous.discardPending(lifecycle.ErrReplaced)
+				previous.queue(&peer)
 				continue
 			}
 			start(key, member.addresses, &peer)
