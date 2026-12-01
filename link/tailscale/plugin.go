@@ -319,11 +319,14 @@ func (n *tailnet) dialLoop(ctx, row context.Context, sessions tcp.Sessions, host
 var errReplaced = errors.New("replaced")
 
 func finishListenerAttempt(a *lifecycle.Attempt, err error) {
-	if errors.Is(err, errReplaced) {
+	switch {
+	case errors.Is(err, errReplaced):
 		a.Finish("replaced")
-		return
+	case errors.Is(err, lifecycle.ErrClosed):
+		a.Finish("closed")
+	default:
+		a.Complete(err)
 	}
-	a.Complete(err)
 }
 
 func (n *tailnet) accept(row context.Context, sessions tcp.Sessions, listener net.Listener, allowed string) {
