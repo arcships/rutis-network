@@ -45,6 +45,8 @@ An embedding host can register `tailscale.NewPlugin(enroll)`. For each tsnet row
 
 `go:link-tailscale` discovers tagged workers on the local tailnet and opens a TCP session to each. It also supports a single pinned peer. Both modes work with system tailscaled or an embedded tsnet node. A management plugin can create, reload and remove a row through `rutis/loader`. [Configure and manage a Tailscale link](../design/04-link-tailscale.en.md)
 
+For independent terminal handoffs from one node, set `connectionPolicy: "independent"` on the listener. Configure `readinessService` to query the actual listening node’s readiness.
+
 ## Go SSH plugins
 
 In SSH dial and reverse-listen profiles, `inner` accepts the TCP stream policy. Use `"inner":{"security":{"mode":"plain"}}` on both ends for gateway-only authentication. Status reports `endpointAuth: none`. For an invitation, put the TCP listener TLS identity and its invite admission policy in the reverse listener’s `inner`. Put the trusted server pin and the matching invite proof in the dialer’s `inner`. The forwarded stream completes the same TLS and admission exchange before either endpoint opens a session. Legacy `ca`, `cert` and `key` profiles continue to use inner mTLS.

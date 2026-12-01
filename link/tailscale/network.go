@@ -26,12 +26,13 @@ var errKeyExpired = errors.New("node-key-expired")
 var systemAPI = new(local.Client)
 
 type tailnet struct {
-	tagged bool
-	life   *lifecycle.Row
-	api    *local.Client
-	dialIP func(context.Context, string, uint16) (net.Conn, error)
-	listen func(context.Context, string, string) (net.Listener, error)
-	close  func() error
+	independent bool
+	tagged      bool
+	life        *lifecycle.Row
+	api         *local.Client
+	dialIP      func(context.Context, string, uint16) (net.Conn, error)
+	listen      func(context.Context, string, string) (net.Listener, error)
+	close       func() error
 }
 
 // EnrollmentProvider supplies a tsnet enrollment key and optional state store
@@ -86,13 +87,23 @@ func (n *tailnet) status(ctx context.Context) (*ipnstate.Status, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tailscaled-unavailable: %w", err)
 	}
-	if s.BackendState != "Running" || s.Self == nil || len(s.TailscaleIPs) == 0 {
-		return nil, fmt.Errorf("tailnet-not-ready: %s", s.BackendState)
-	}
-	if s.Self.Expired {
-		return nil, errKeyExpired
+	if err := localNodeError(s); err != nil {
+		return nil, err
 	}
 	return s, nil
+}
+
+func localNodeError(s *ipnstate.Status) error {
+	if s == nil {
+		return errors.New("tailnet-not-ready: missing status")
+	}
+	if s.Self != nil && (s.Self.Expired || s.Self.KeyExpiry != nil && !s.Self.KeyExpiry.IsZero() && !time.Now().Before(*s.Self.KeyExpiry)) {
+		return errKeyExpired
+	}
+	if s.BackendState != "Running" || s.Self == nil || len(s.TailscaleIPs) == 0 {
+		return fmt.Errorf("tailnet-not-ready: %s", s.BackendState)
+	}
+	return nil
 }
 
 // Resolve only node addresses from the daemon's network map. Subnet routes,

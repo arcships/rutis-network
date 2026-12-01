@@ -142,7 +142,6 @@ func (r *peerRun) discardPending() {
 func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag string, port uint16, listener net.Listener) {
 	ctx, cancel := context.WithCancel(row)
 	changes := make(chan struct{}, 1)
-	changes <- struct{}{}
 	var background sync.WaitGroup
 	background.Go(func() { n.watchChanges(ctx, changes) })
 	var incoming chan incomingPeer
@@ -150,8 +149,14 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 		incoming = make(chan incomingPeer)
 		background.Go(func() { n.acceptTagged(ctx, listener, tag, incoming) })
 	}
-	active := make(map[tailcfg.StableNodeID]*peerRun)
-	finished := make(chan tailcfg.StableNodeID)
+	// Replacement and discovery share one slot per node. Independent listeners
+	// track each admitted attempt separately, including its completion.
+	type runKey struct {
+		id      tailcfg.StableNodeID
+		attempt *lifecycle.Attempt
+	}
+	active := make(map[runKey]*peerRun)
+	finished := make(chan runKey)
 	defer func() {
 		cancel()
 		if listener != nil {
@@ -162,13 +167,14 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 		}
 		background.Wait()
 	}()
-	start := func(id tailcfg.StableNodeID, ips []netip.Addr, peer *incomingPeer) {
+	start := func(key runKey, ips []netip.Addr, peer *incomingPeer) {
+		id := key.id
 		parent := ctx
 		if peer != nil {
 			parent = peer.attempt
 		}
 		peerCtx, stop := context.WithCancel(parent)
-		active[id] = &peerRun{addresses: ips, cancel: stop}
+		active[key] = &peerRun{addresses: ips, cancel: stop}
 		background.Go(func() {
 			defer stop()
 			if peer == nil {
@@ -183,7 +189,7 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 				}
 			}
 			select {
-			case finished <- id:
+			case finished <- key:
 			case <-ctx.Done():
 			}
 		})
@@ -197,8 +203,8 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 			fmt.Fprintln(os.Stderr, "link/tailscale discovery:", err)
 		}
 		allowed = taggedPeers(s, tag)
-		for id, run := range active {
-			if !slices.Equal(allowed[id], run.addresses) {
+		for key, run := range active {
+			if !slices.Equal(allowed[key.id], run.addresses) {
 				run.cancel()
 				run.discardPending()
 			}
@@ -207,12 +213,14 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 			return
 		}
 		for id, ips := range allowed {
-			if _, ok := active[id]; ok {
+			key := runKey{id: id}
+			if _, ok := active[key]; ok {
 				continue
 			}
-			start(id, ips, nil)
+			start(key, ips, nil)
 		}
 	}
+	refresh() // Establish initial membership before processing queued accepts.
 	// Also reconcile expiry and support system daemons without peer-change notifications.
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -224,11 +232,11 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 			refresh()
 		case <-ticker.C:
 			refresh()
-		case id := <-finished:
-			run := active[id]
-			delete(active, id)
-			if ips := allowed[id]; len(ips) > 0 && (listener == nil || run.pending != nil) {
-				start(id, ips, run.pending)
+		case key := <-finished:
+			run := active[key]
+			delete(active, key)
+			if ips := allowed[key.id]; len(ips) > 0 && (listener == nil || run.pending != nil) {
+				start(key, ips, run.pending)
 			} else {
 				run.discardPending()
 			}
@@ -241,13 +249,17 @@ func (n *tailnet) runTagged(row context.Context, sessions tcp.Sessions, tag stri
 				peer.discard()
 				continue
 			}
-			if previous := active[peer.id]; previous != nil {
+			key := runKey{id: peer.id}
+			if n.independent {
+				key.attempt = peer.attempt
+			}
+			if previous := active[key]; previous != nil {
 				previous.cancel()
 				previous.discardPending()
 				previous.pending = &peer
 				continue
 			}
-			start(peer.id, ips, &peer)
+			start(key, ips, &peer)
 		}
 	}
 }

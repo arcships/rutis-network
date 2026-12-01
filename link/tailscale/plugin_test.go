@@ -27,6 +27,7 @@ import (
 
 func TestEndpoints(t *testing.T) {
 	for _, cfg := range []config{
+		{Listen: ":0", AllowPeer: "client", ConnectionPolicy: "replace"}, {AllowTag: "tag:client", ConnectionPolicy: "independent", ReadinessService: "health"},
 		{Dial: "node:7443"}, {Dial: "[fd7a:115c:a1e0::1]:7443"}, {Listen: ":0", AllowPeer: "node.example.ts.net."},
 	} {
 		if _, _, err := cfg.endpoint(); err != nil {
@@ -34,6 +35,9 @@ func TestEndpoints(t *testing.T) {
 		}
 	}
 	for _, cfg := range []config{
+		{Dial: "node:7443", ConnectionPolicy: "independent"}, {Discover: &discovery{Tag: "tag:host"}, ReadinessService: "health"},
+		{AllowTag: "tag:host", ConnectionPolicy: "typo"}, {AllowTag: "tag:host", ReadinessService: "rutis/sessions"},
+		{AllowTag: "tag:host", ReadinessService: "control", LifecycleService: "control"},
 		{}, {Dial: "node:0"}, {Dial: ":7443"}, {Dial: "node:80", Listen: ":80"}, {Listen: ":1"}, {Listen: ":1", AllowPeer: "*"},
 		{Dial: "node:80", AllowPeer: "node"}, {Dial: "bad/name:80"}, {Dial: "node:80", TSNet: &embeddedNode{Hostname: "node", StateDir: "relative"}},
 	} {
