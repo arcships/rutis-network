@@ -3,7 +3,7 @@ module github.com/arcships/rutis-network/link/grpc
 go 1.26.0
 
 require (
-	github.com/arcships/rutis-network/link/tcp v0.2.0
+	github.com/arcships/rutis-network/link/tcp v0.3.0
 	github.com/arcships/rutis/go/rutis v0.23.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	go.etcd.io/bbolt v1.5.0
@@ -13,7 +13,7 @@ require (
 )
 
 require (
-	github.com/arcships/rutis-network/link/lifecycle v0.1.0
+	github.com/arcships/rutis-network/link/lifecycle v0.2.0
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/sys v0.48.0 // indirect
 	golang.org/x/text v0.42.0 // indirect
