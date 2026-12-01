@@ -78,7 +78,7 @@ rutis-host call --config rutis.json two.echo '"hello"'
 {"listen":":7443","allowPeer":"alpha","connectionPolicy":"independent","readinessService":"sharing-health"}
 ```
 
-`connectionPolicy` 默认是 `replace`。选择 `independent` 时，每条获准连接有独立的流和生命周期句柄。应用可以保留旧终端，等新终端认证成功后再按句柄关闭旧连接。撤销节点授权或节点密钥过期会关闭该授权的全部连接，卸载监听行会关闭整行的连接。rutis 按行寻址会话的规则仍然适用。
+`connectionPolicy` 默认是 `replace`。旧连接清理完成后，宿主会收到原因为 `replaced` 的 `ended` 生命周期事件。选择 `independent` 时，每条获准连接有独立的流和生命周期句柄。应用可以保留旧终端，等新终端认证成功后再按句柄关闭旧连接。撤销节点授权或节点密钥过期会关闭该授权的全部连接，卸载监听行会关闭整行的连接。rutis 按行寻址会话的规则仍然适用。
 
 `readinessService` 提供只读的 `status()`。消费行在 `inject` 声明配置的服务名，可直接调用 `await ctx.use('sharing-health').status()`。监听行从实际绑定地址和自己的 LocalClient 读取状态；内嵌模式复用该行的 tsnet 节点。返回值如下。
 

@@ -316,13 +316,23 @@ func (n *tailnet) dialLoop(ctx, row context.Context, sessions tcp.Sessions, host
 	}
 }
 
+var errReplaced = errors.New("replaced")
+
+func finishListenerAttempt(a *lifecycle.Attempt, err error) {
+	if errors.Is(err, errReplaced) {
+		a.Finish("replaced")
+		return
+	}
+	a.Complete(err)
+}
+
 func (n *tailnet) accept(row context.Context, sessions tcp.Sessions, listener net.Listener, allowed string) {
 	ctx, cancelAll := context.WithCancel(row)
 	closeListener := sync.OnceFunc(func() { listener.Close() })
 	interrupt := context.AfterFunc(ctx, closeListener)
 	defer interrupt()
 	defer closeListener()
-	var stopPrevious context.CancelFunc
+	var stopPrevious context.CancelCauseFunc
 	var sessionsRunning sync.WaitGroup
 	defer func() {
 		cancelAll()
@@ -356,17 +366,17 @@ func (n *tailnet) accept(row context.Context, sessions tcp.Sessions, listener ne
 			continue
 		}
 		if stopPrevious != nil {
-			stopPrevious()
+			stopPrevious(errReplaced)
 			sessionsRunning.Wait()
 		}
-		peerCtx, stop := context.WithCancel(a)
+		peerCtx, stop := context.WithCancelCause(a)
 		if !n.independent {
 			stopPrevious = stop
 		}
 		sessionsRunning.Go(func() {
-			defer stop()
+			defer stop(nil)
 			err := n.carry(peerCtx, row, sessions, &verifiedConn{conn, node}, allowed)
-			a.Complete(err)
+			finishListenerAttempt(a, err)
 			if err != nil && peerCtx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "link/tailscale session:", err)
 			}
@@ -430,12 +440,11 @@ func (n *tailnet) carry(peer, row context.Context, sessions tcp.Sessions, conn n
 		})
 	}
 	done, err := tcp.OpenManaged(run, row, conn, sessions)
-	if err != nil {
-		return err
+	if err == nil {
+		lifecycle.Attached(peer)
+		fmt.Fprintf(os.Stderr, "link/tailscale connected %s path=%s\n", target, n.path(peer, target))
+		err = <-done
 	}
-	lifecycle.Attached(peer)
-	fmt.Fprintf(os.Stderr, "link/tailscale connected %s path=%s\n", target, n.path(peer, target))
-	err = <-done
 	if cause := context.Cause(run); cause != nil {
 		return cause
 	}

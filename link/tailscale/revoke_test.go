@@ -115,7 +115,7 @@ func TestTaggedLookupCannotCrossReauthorization(t *testing.T) {
 	select {
 	case peer, ok := <-queue:
 		if ok {
-			peer.discard()
+			peer.discard("closed")
 			t.Fatal("lookup from the previous grant revision was admitted")
 		}
 	case <-ctx.Done():

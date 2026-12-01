@@ -78,7 +78,7 @@ Both `allowPeer` and `allowTag` listeners accept these optional settings.
 {"listen":":7443","allowPeer":"alpha","connectionPolicy":"independent","readinessService":"sharing-health"}
 ```
 
-`connectionPolicy` defaults to `replace`. With `independent`, each admitted connection has its own stream and lifecycle handle. An application can keep a terminal open and close its handle after a new terminal authenticates. Revocation or node key expiry closes all connections under that grant. Row unload closes all of its connections. Rutis session addressing within a row still applies.
+`connectionPolicy` defaults to `replace`. The old connection emits an `ended` lifecycle event with reason `replaced` after cleanup. With `independent`, each admitted connection has its own stream and lifecycle handle. An application can keep a terminal open and close its handle after a new terminal authenticates. Revocation or node key expiry closes all connections under that grant. Row unload closes all of its connections. Rutis session addressing within a row still applies.
 
 `readinessService` provides a read-only `status()` method. A consumer declares the configured service in its `inject` and calls `await ctx.use('sharing-health').status()`. The listener checks its bound address and its own LocalClient, including the mounted tsnet node in embedded mode.
 

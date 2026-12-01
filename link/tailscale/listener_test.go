@@ -105,9 +105,26 @@ func exerciseConnections(t *testing.T, tagged, independent bool) {
 
 	first := dial()
 	checkStreamEcho(t, first, 'A')
+	before, err := n.life.Control().WaitEvents(ctx, lifecycle.Cursor{})
+	if err != nil || len(before.Active) != 1 {
+		t.Fatalf("first connection: %+v, %v", before, err)
+	}
 	candidate := dial()
 	if !independent {
 		closed(first)
+		batch, err := n.life.Control().WaitEvents(ctx, before.Cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reasons []string
+		for _, event := range batch.Events {
+			if event.Connection == before.Active[0].Connection && event.Stage == "ended" {
+				reasons = append(reasons, event.Reason)
+			}
+		}
+		if len(reasons) != 1 || reasons[0] != "replaced" {
+			t.Fatalf("first connection ended with %v, want [replaced]", reasons)
+		}
 		checkStreamEcho(t, candidate, 'B')
 		return
 	}
