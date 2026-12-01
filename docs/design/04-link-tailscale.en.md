@@ -68,7 +68,25 @@ Add this dialer to alpha's `rows`.
 {"id":"to-bravo","name":"go:link-tailscale","config":{"dial":"bravo:7443"}}
 ```
 
-Both `dial` and `allowPeer` accept a node IP, MagicDNS short name or full name. The dialer resolves the target from the local network map and uses WhoIs to check the address against the node’s stable ID before and after each TCP dial. For a name it can try the node’s other addresses. An explicit IP pins the dial to that address. `:7443` binds only the first local tailnet IP. For IPv6, specify `[local-tailnet-IPv6]:7443`. Port `0` logs the assigned address. For each incoming connection the listener looks up its TCP source with WhoIs, verifies the IP belongs to that node, then checks `allowPeer`. A fresh connection from the admitted node retires the previous transport before opening the next session. The plugin does not parse the rutis Hello.
+Both `dial` and `allowPeer` accept a node IP, MagicDNS short name or full name. The dialer resolves the target from the local network map and uses WhoIs to check the address against the node’s stable ID before and after each TCP dial. For a name it can try the node’s other addresses. An explicit IP pins the dial to that address. `:7443` binds only the first local tailnet IP. For IPv6, specify `[local-tailnet-IPv6]:7443`. Port `0` logs the assigned address. For each incoming connection the listener looks up its TCP source with WhoIs, verifies the IP belongs to that node, then checks `allowPeer`. By default a fresh connection from the admitted node retires the previous transport before opening the next session. The plugin does not parse the rutis Hello.
+
+## Concurrent connections and listener readiness
+
+Both `allowPeer` and `allowTag` listeners accept these optional settings.
+
+```json
+{"listen":":7443","allowPeer":"alpha","connectionPolicy":"independent","readinessService":"sharing-health"}
+```
+
+`connectionPolicy` defaults to `replace`. The old connection emits an `ended` lifecycle event with reason `replaced` after cleanup. With `independent`, each admitted connection has its own stream and lifecycle handle. An application can keep a terminal open and close its handle after a new terminal authenticates. Revocation or node key expiry closes all connections under that grant. Row unload closes all of its connections. Rutis session addressing within a row still applies.
+
+`readinessService` provides a read-only `status()` method. A consumer declares the configured service in its `inject` and calls `await ctx.use('sharing-health').status()`. The listener checks its bound address and its own LocalClient, including the mounted tsnet node in embedded mode.
+
+| state | Meaning |
+| --- | --- |
+| `ready` | The listener is bound, the local node is Running with a valid key and still owns the bound address. Peer admission and application authentication take place on connection. |
+| `unavailable` | The reason is `listener-not-bound`, `node-key-expired`, `needs-login`, `tailnet-not-ready` or `address-unavailable`. Query again after reauthorization to see the current state. |
+| `unknown` | `reason: "status-unavailable"` means this LocalAPI read failed. The status call has no connection-closing side effects. Authorization reconciliation and expiry still apply. |
 
 ## Embedded node
 

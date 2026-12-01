@@ -45,6 +45,8 @@ Go 嵌入方可以注册 `tailscale.NewPlugin(enroll)`。每个 tsnet 行启动�
 
 `go:link-tailscale` 通过本机 tailnet 按标签发现 worker，为每台建立独立连接，也支持指定单个节点。两种配置都可使用系统 tailscaled 或独立 tsnet 节点。管理插件通过 `rutis/loader` 创建、重载和移除连接行。[配置双端与管理连接](../design/04-link-tailscale.md)
 
+同节点终端需要独立交接时，监听行可设 `connectionPolicy: "independent"`。宿主可用 `readinessService` 查询该行绑定的实际监听节点是否就绪。
+
 ## Go SSH 插件
 
 SSH 拨号和反向监听 profile 的 `inner` 接受 TCP 流策略。仅认证网关时，两端均配置 `"inner":{"security":{"mode":"plain"}}`，状态报告 `endpointAuth: none`。使用邀请时，在反向监听的 `inner` 中配置 TCP 监听端的 TLS 身份及邀请策略，在拨号端的 `inner` 中配置可信服务端指纹和对应的邀请凭据。转发流完成 TLS 和准入交换后才挂载会话。原有 `ca`、`cert`、`key` profile 继续使用内层 mTLS。

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis/go/rutis/rutistest"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
@@ -51,6 +52,8 @@ func TestHosts(t *testing.T) {
 		t.Setenv("TS_NO_LOGS_NO_SUPPORT", "true")
 		t.Run("pinned", func(t *testing.T) { exerciseHosts(t, host, bin, "alpha", "bravo", true) })
 		t.Run("discovery", func(t *testing.T) { exerciseDiscovery(t, host, bin, s) })
+		t.Run("same-node", func(t *testing.T) { exerciseSameNodeStreams(t, s) })
+		t.Run("readiness", func(t *testing.T) { exerciseListenerReadiness(t, host, bin, s) })
 	})
 	t.Run("system", func(t *testing.T) {
 		if os.Getenv("RUTIS_TAILSCALE_SYSTEM_TEST") != "1" {
@@ -190,6 +193,128 @@ func exerciseHosts(t *testing.T, host, bin, aPeer, bPeer string, embedded bool) 
 	listen["allowPeer"] = aPeer
 	create(b, listen)
 	waitEcho(true)
+}
+
+// Real WhoIs, tag membership and transport, with an echo consumer that owns
+// each accepted stream independently (as an embedding application would).
+func exerciseSameNodeStreams(t *testing.T, control *testcontrol.Server) {
+	openNode := func(name string) *tailnet {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		n, err := openNetwork(ctx, &embeddedNode{Hostname: name, StateDir: t.TempDir()}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { n.close() })
+		return n
+	}
+	server := openNode("multi-server")
+	client := openNode("multi-client")
+	const tag = "tag:multi-client"
+	for _, peer := range control.AllNodes() {
+		if peer.Hostinfo.Hostname() == "multi-client" {
+			peer.Tags = []string{tag}
+			control.UpdateNode(peer)
+		}
+	}
+	var ip netip.Addr
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		s, err := server.status(t.Context())
+		if err == nil && len(taggedPeers(s, tag)) == 1 {
+			ip = s.TailscaleIPs[0]
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("client's tag did not reach server")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, mode := range []string{"allowPeer", "allowTag"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			server.life = lifecycle.New()
+			server.independent, server.tagged = true, mode == "allowTag"
+			ln, err := server.bindListener(ctx, ip.String(), defaultPort, []netip.Addr{ip})
+			if err != nil {
+				t.Fatal(err)
+			}
+			opened := make(chan struct{}, 1)
+			sessions := streamEchoService(opened)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if server.tagged {
+					server.runTagged(ctx, sessions, tag, defaultPort, ln)
+				} else {
+					server.accept(ctx, sessions, ln, "multi-client")
+				}
+			}()
+			defer func() { cancel(); <-done }()
+			dial := func() net.Conn {
+				t.Helper()
+				c, err := client.dialIP(ctx, ip.String(), defaultPort)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { c.Close() })
+				select {
+				case <-opened:
+				case <-ctx.Done():
+					t.Fatal("listener did not admit client", ctx.Err())
+				}
+				return c
+			}
+			first := dial()
+			checkStreamEcho(t, first, 'a')
+			dial().Close()
+			checkStreamEcho(t, first, 'b')
+			second := dial()
+			checkStreamEcho(t, second, 'c')
+			checkStreamEcho(t, first, 'd')
+			second.Close()
+			checkStreamEcho(t, first, 'e')
+		})
+	}
+}
+
+func exerciseListenerReadiness(t *testing.T, host, bin string, control *testcontrol.Server) {
+	const hostname = "readiness-node"
+	path, _ := startHost(t, host, bin, hostname, []object{wire(object{
+		"listen": ":7443", "allowPeer": "some-client", "readinessService": "tailnet-health",
+		"tsnet": object{"hostname": hostname, "stateDir": t.TempDir()},
+	})})
+	wait := func(want readinessSnapshot) {
+		t.Helper()
+		var out string
+		var err error
+		for deadline := time.Now().Add(40 * time.Second); time.Now().Before(deadline); {
+			out, err = callHost(t, host, path, "tailnet-health.status")
+			var got readinessSnapshot
+			if err == nil && json.Unmarshal([]byte(out), &got) == nil && got == want {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("want listener %+v, last status %s (%v)", want, out, err)
+	}
+	ready := readinessSnapshot{State: "ready"}
+	wait(ready)
+	for _, node := range control.AllNodes() {
+		if node.Hostinfo.Hostname() != hostname {
+			continue
+		}
+		// Keep the same mounted row, server and bound listener throughout.
+		node.KeyExpiry = time.Now().Add(-time.Minute)
+		control.UpdateNode(node)
+		wait(readinessSnapshot{State: "unavailable", Reason: "node-key-expired"})
+		node.KeyExpiry = time.Now().Add(time.Hour)
+		control.UpdateNode(node)
+		wait(ready)
+		return
+	}
+	t.Fatal("listener node never enrolled")
 }
 
 func waitRPC(t *testing.T, host, path, service string, want bool) {

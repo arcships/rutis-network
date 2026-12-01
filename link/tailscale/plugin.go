@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"tailscale.com/ipn"
 	"time"
@@ -34,6 +35,8 @@ type discovery struct {
 }
 
 type config struct {
+	ConnectionPolicy  string        `json:"connectionPolicy,omitempty"`
+	ReadinessService  string        `json:"readinessService,omitempty"`
 	LifecycleService  string        `json:"lifecycleService,omitempty"`
 	Discover          *discovery    `json:"discover,omitempty"`
 	AllowTag          string        `json:"allowTag,omitempty"`
@@ -52,6 +55,15 @@ func validPeer(value string) bool {
 }
 
 func (c config) endpoint() (host string, port uint16, err error) {
+	if (c.ConnectionPolicy != "" || c.ReadinessService != "") && (c.Dial != "" || c.Discover != nil) {
+		return "", 0, errors.New("connectionPolicy and readinessService apply only to listeners")
+	}
+	if c.ConnectionPolicy != "" && c.ConnectionPolicy != "replace" && c.ConnectionPolicy != "independent" {
+		return "", 0, errors.New("connectionPolicy must be replace or independent")
+	}
+	if name := c.ReadinessService; name != "" && (strings.TrimSpace(name) != name || strings.ContainsAny(name, "#:\x00\r\n") || strings.HasPrefix(name, "rutis/") || name == c.LifecycleService || name == c.CredentialService) {
+		return "", 0, errors.New("readinessService requires a distinct service name")
+	}
 	if c.TSNet != nil && (dnsname.ValidLabel(c.TSNet.Hostname) != nil || !filepath.IsAbs(c.TSNet.StateDir)) {
 		return "", 0, errors.New("tsnet requires hostname and an absolute stateDir unique to this row")
 	}
@@ -149,6 +161,7 @@ func NewPlugin(enroll EnrollmentProvider) *rutis.Definition {
 			}
 
 			n.life = life
+			n.independent = cfg.ConnectionPolicy == "independent"
 			n.tagged = cfg.Discover != nil || cfg.AllowTag != ""
 			ctx, cancel := context.WithCancel(row)
 			var workers sync.WaitGroup
@@ -172,13 +185,23 @@ func NewPlugin(enroll EnrollmentProvider) *rutis.Definition {
 				})
 				return nil
 			}
-			serve := func(listener net.Listener) {
-				fmt.Fprintln(os.Stderr, "link/tailscale listening", listener.Addr())
-				if cfg.AllowTag != "" {
-					n.runTagged(ctx, sessions, cfg.AllowTag, port, listener)
-				} else {
-					n.accept(ctx, sessions, listener, cfg.AllowPeer)
+			var readiness *listenerReadiness
+			if cfg.ReadinessService != "" {
+				readiness = &listenerReadiness{row: ctx, api: n.api}
+				row.Provide(cfg.ReadinessService, readiness)
+			}
+			startListener := func(listener net.Listener) {
+				if readiness != nil {
+					listener = readiness.observe(listener)
 				}
+				workers.Go(func() {
+					fmt.Fprintln(os.Stderr, "link/tailscale listening", listener.Addr())
+					if cfg.AllowTag != "" {
+						n.runTagged(ctx, sessions, cfg.AllowTag, port, listener)
+					} else {
+						n.accept(ctx, sessions, listener, cfg.AllowPeer)
+					}
+				})
 			}
 			state, err := n.status(startup)
 			if err != nil {
@@ -191,7 +214,7 @@ func NewPlugin(enroll EnrollmentProvider) *rutis.Definition {
 						var listener net.Listener
 						listener, err = n.bindListener(ctx, host, port, ips)
 						if err == nil {
-							serve(listener)
+							startListener(listener)
 							return
 						}
 					}
@@ -205,7 +228,7 @@ func NewPlugin(enroll EnrollmentProvider) *rutis.Definition {
 			if err != nil {
 				return err
 			}
-			workers.Go(func() { serve(listener) })
+			startListener(listener)
 			return nil
 		},
 	})
@@ -293,20 +316,28 @@ func (n *tailnet) dialLoop(ctx, row context.Context, sessions tcp.Sessions, host
 	}
 }
 
-func (n *tailnet) accept(ctx context.Context, sessions tcp.Sessions, listener net.Listener, allowed string) {
+var errReplaced = errors.New("replaced")
+
+func finishListenerAttempt(a *lifecycle.Attempt, err error) {
+	if errors.Is(err, errReplaced) {
+		a.Finish("replaced")
+		return
+	}
+	a.Complete(err)
+}
+
+func (n *tailnet) accept(row context.Context, sessions tcp.Sessions, listener net.Listener, allowed string) {
+	ctx, cancelAll := context.WithCancel(row)
 	closeListener := sync.OnceFunc(func() { listener.Close() })
 	interrupt := context.AfterFunc(ctx, closeListener)
 	defer interrupt()
 	defer closeListener()
-	var stopSession context.CancelFunc
-	var session sync.WaitGroup
-	closeActive := func() {
-		if stopSession != nil {
-			stopSession()
-			session.Wait()
-		}
-	}
-	defer closeActive()
+	var stopPrevious context.CancelCauseFunc
+	var sessionsRunning sync.WaitGroup
+	defer func() {
+		cancelAll()
+		sessionsRunning.Wait()
+	}()
 	for ctx.Err() == nil {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -334,14 +365,18 @@ func (n *tailnet) accept(ctx context.Context, sessions tcp.Sessions, listener ne
 			}
 			continue
 		}
-		// This row pins one tailnet node. Its fresh, admitted TCP connection
-		// can recover from an old half-open socket after that node restarts.
-		closeActive()
-		peerCtx, stop := context.WithCancel(a)
-		stopSession = stop
-		session.Go(func() {
-			err := n.carry(peerCtx, ctx, sessions, &verifiedConn{conn, node}, allowed)
-			a.Complete(err)
+		if stopPrevious != nil {
+			stopPrevious(errReplaced)
+			sessionsRunning.Wait()
+		}
+		peerCtx, stop := context.WithCancelCause(a)
+		if !n.independent {
+			stopPrevious = stop
+		}
+		sessionsRunning.Go(func() {
+			defer stop(nil)
+			err := n.carry(peerCtx, row, sessions, &verifiedConn{conn, node}, allowed)
+			finishListenerAttempt(a, err)
 			if err != nil && peerCtx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "link/tailscale session:", err)
 			}
@@ -405,12 +440,11 @@ func (n *tailnet) carry(peer, row context.Context, sessions tcp.Sessions, conn n
 		})
 	}
 	done, err := tcp.OpenManaged(run, row, conn, sessions)
-	if err != nil {
-		return err
+	if err == nil {
+		lifecycle.Attached(peer)
+		fmt.Fprintf(os.Stderr, "link/tailscale connected %s path=%s\n", target, n.path(peer, target))
+		err = <-done
 	}
-	lifecycle.Attached(peer)
-	fmt.Fprintf(os.Stderr, "link/tailscale connected %s path=%s\n", target, n.path(peer, target))
-	err = <-done
 	if cause := context.Cause(run); cause != nil {
 		return cause
 	}
