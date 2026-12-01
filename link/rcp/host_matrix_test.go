@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -312,12 +313,18 @@ func TestMobileHostRevokeKeepsSiblingOnline(t *testing.T) {
 		for _, path := range []string{"direct", "relay"} {
 			t.Run(lang+"/"+path, func(t *testing.T) {
 				siblings := t.TempDir()
+				// The two fixtures rendezvous after their first RPCs. Both must run
+				// even when the test runner has only one parallel subtest slot.
+				var peers sync.WaitGroup
 				for _, role := range []string{"A", "B"} {
-					t.Run(role, func(t *testing.T) {
-						t.Parallel()
-						runHostPair(t, os.Getenv("RCP_HOST_KOTLIN_CLASSPATH"), os.Getenv("RUTIS_HOST"), bin, [2]string{lang, "go"}, path, siblings, role)
+					peers.Go(func() {
+						t.Run(role, func(t *testing.T) {
+							runHostPair(t, os.Getenv("RCP_HOST_KOTLIN_CLASSPATH"), os.Getenv("RUTIS_HOST"), bin, [2]string{lang, "go"}, path, siblings, role)
+						})
 					})
 				}
+				peers.Wait()
+
 			})
 		}
 	}
