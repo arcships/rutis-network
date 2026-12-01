@@ -10,6 +10,7 @@ import { admit, alpn, admissionSchema, type Admission } from './admission.ts'
 import { checkPin, parsePin, type Pin } from './pin.ts'
 import { connect as connectPlain, isIP, type Socket } from 'node:net'
 import { openTcp, type Sessions } from './bridge.ts'
+import { AdmissionError, admissionEndReason } from './errors.ts'
 
 interface Config {
   credentialService?: string
@@ -167,7 +168,7 @@ export function createTcpDial(onLifecycle?: (control: RowControl) => void) {
             try {
               material = await waitLocal(source.acquire(host, signal), signal)
             } catch {
-              throw Error('credentials-unavailable')
+              throw new AdmissionError('credentials-unavailable')
             }
           } else {
             if (!config.ca || !config.cert || !config.key) throw Error('mTLS requires ca, cert and key')
@@ -178,7 +179,7 @@ export function createTcpDial(onLifecycle?: (control: RowControl) => void) {
           }
           signal.throwIfAborted()
           if (!material?.ca?.length || !material.cert?.length || !material.key?.length)
-            throw Error('invalid-credentials')
+            throw new AdmissionError('invalid-credentials')
           const [ca, cert, key] = [material.ca, material.cert, material.key].map((b) => Buffer.from(b))
           socket = connect({
             ALPNProtocols: config.admission ? [alpn] : undefined,
@@ -227,7 +228,9 @@ export function createTcpDial(onLifecycle?: (control: RowControl) => void) {
           throw error
         }
       } catch (error) {
-        attempt.finish('admission-failed')
+        attempt.finish(
+          signal.aborted && signal.reason?.name === 'TimeoutError' ? 'ETIMEDOUT' : admissionEndReason(error),
+        )
         throw error
       }
     },

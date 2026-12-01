@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { open, link, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import type { TLSSocket } from 'node:tls'
+import { AdmissionError } from './errors.ts'
 
 const exec = promisify(execFile)
 export const alpn = 'rutis-admit/1'
@@ -40,7 +41,7 @@ async function boundedFile(path: string, limit: number) {
       if (!bytesRead) break
       n += bytesRead
     }
-    if (!n || n > limit) throw Error('invalid-credentials')
+    if (!n || n > limit) throw new AdmissionError('invalid-credentials')
     return b.subarray(0, n)
   } finally {
     await f.close()
@@ -58,13 +59,13 @@ async function exact(socket: TLSSocket, n: number, signal: AbortSignal) {
       offset += b.length
       continue
     }
-    if (socket.readableEnded || socket.destroyed) throw Error('truncated-admission')
+    if (socket.readableEnded || socket.destroyed) throw new AdmissionError('truncated-admission')
     await once(socket, 'readable', { signal })
   }
   return result
 }
 export async function admit(socket: TLSSocket, policy: Admission, signal: AbortSignal) {
-  if (socket.alpnProtocol !== alpn) throw Error('incompatible-admission')
+  if (socket.alpnProtocol !== alpn) throw new AdmissionError('incompatible-admission')
   let tag = 1,
     body: Buffer = Buffer.alloc(0)
   if (policy.mode !== 'open') {
@@ -78,24 +79,24 @@ export async function admit(socket: TLSSocket, policy: Admission, signal: AbortS
       ['req', '-new', '-key', policy.enrollmentKey, '-passin', 'pass:', '-subj', '/', '-outform', 'DER'],
       { encoding: 'buffer', maxBuffer: 65536, signal },
     ).catch(() => {
-      throw Error('invalid-enrollment-key')
+      throw new AdmissionError('invalid-enrollment-key')
     })
     const prefix = randomBytes(18)
     prefix.writeUInt16BE(body.length, 16)
     body = Buffer.concat([prefix, body, stdout])
   }
-  if (body.length > 65535) throw Error('admission-malformed')
+  if (body.length > 65535) throw new AdmissionError('admission-malformed')
   const h = Buffer.alloc(5)
   h.writeUInt32BE(body.length + 1)
   h[4] = tag
   signal.throwIfAborted()
   socket.write(Buffer.concat([h, body]))
   const size = (await exact(socket, 4, signal)).readUInt32BE()
-  if (size < 1 || size > 65536) throw Error('admission-malformed')
+  if (size < 1 || size > 65536) throw new AdmissionError('admission-malformed')
   const reply = await exact(socket, size, signal)
   if (reply[0] === 255) {
-    if (size !== 2 || reply[1] < 1 || reply[1] > 5) throw Error('admission-malformed')
-    throw Error(
+    if (size !== 2 || reply[1] < 1 || reply[1] > 5) throw new AdmissionError('admission-malformed')
+    throw new AdmissionError(
       [
         '',
         'admission-denied',
@@ -107,25 +108,25 @@ export async function admit(socket: TLSSocket, policy: Admission, signal: AbortS
     )
   }
   if (policy.mode !== 'enroll') {
-    if (reply.length !== 1 || reply[0] !== 129) throw Error('admission-malformed')
+    if (reply.length !== 1 || reply[0] !== 129) throw new AdmissionError('admission-malformed')
     return
   }
-  if (reply[0] !== 130) throw Error('admission-malformed')
+  if (reply[0] !== 130) throw new AdmissionError('admission-malformed')
   const chain: X509Certificate[] = []
   for (let i = 1; i < reply.length;) {
-    if (i + 3 > size || chain.length === 8) throw Error('admission-malformed')
+    if (i + 3 > size || chain.length === 8) throw new AdmissionError('admission-malformed')
     const n = reply.readUIntBE(i, 3)
     i += 3
-    if (!n || i + n > size) throw Error('admission-malformed')
+    if (!n || i + n > size) throw new AdmissionError('admission-malformed')
     const der = reply.subarray(i, i + n)
     const cert = new X509Certificate(der)
-    if (!cert.raw.equals(der)) throw Error('admission-malformed')
+    if (!cert.raw.equals(der)) throw new AdmissionError('admission-malformed')
     chain.push(cert)
     i += n
   }
   const leaf = chain[0]
   const pub = createPublicKey(createPrivateKey(await boundedFile(policy.enrollmentKey, 65536)))
-  if (!leaf || leaf.ca || !pub.equals(leaf.publicKey)) throw Error('admission-denied')
+  if (!leaf || leaf.ca || !pub.equals(leaf.publicKey)) throw new AdmissionError('admission-denied')
   const tmp = await mkdtemp(join(dirname(policy.certificateOut), '.rutis-enroll-'))
   try {
     const out = join(tmp, 'chain'),
@@ -144,7 +145,7 @@ export async function admit(socket: TLSSocket, policy: Admission, signal: AbortS
       args.push('-untrusted', inter)
     }
     await exec('openssl', [...args, leafPath], { signal }).catch(() => {
-      throw Error('admission-denied')
+      throw new AdmissionError('admission-denied')
     })
     const f = await open(out, 'wx', 0o600)
     try {

@@ -332,7 +332,7 @@ func (c *control) accept(ctx context.Context, listener net.Listener, identity *t
 	// Anonymous ingress bounds established clients as well as pending handshakes.
 	// Legacy mTLS keeps its existing pending-handshake-only limit.
 	var anonymousSlots chan struct{}
-	if c.config.Security != nil || c.config.Admission != nil {
+	if !c.config.mutualTLS() || c.config.Admission != nil {
 		anonymousSlots = make(chan struct{}, limit)
 	}
 	var clients sync.WaitGroup
@@ -390,7 +390,7 @@ func (c *control) accept(ctx context.Context, listener net.Listener, identity *t
 			}
 			var err error
 			switch {
-			case c.config.Security == nil:
+			case c.config.mutualTLS():
 				secure, handshakeErr := AdmitTLS(run, conn, identity)
 				err = handshakeErr
 				if err == nil {

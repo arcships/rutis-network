@@ -133,6 +133,8 @@ Go 和 Node 均可配置 `admission.mode` 为 `open`、`invite` 或 `enroll`。�
 
 Go 监听端的 `bindHost` 接受 IP 地址，默认回环。若允许所有可达客户端接入，在 Go 或 Node 拨号行和 Go 监听行都配置 `"security":{"mode":"plain"}` 与端口。Go 控制状态返回 `securityMode`。首次连接若已有可信服务端指纹，监听端配置 `"security":{"mode":"tls","clientAuth":"none","cert":"server.pem","key":"server.key"}`，拨号端配置 `"security":{"mode":"tls","pin":{"algorithm":"sha256-spki","hex":"<受信十六进制摘要>"}}`。此 TLS 1.3 监听端接受匿名客户端。两个拨号端也支持 Dim 的 `dim-ed25519-sha256-160` 指纹，pin 不符停止拨号。裸 TCP 段传输明文且无对端认证，管理服务应放在本地 isolate，只向匿名会话导出所需服务。原有 mTLS 行省略 `security` 并提供 `ca`、`cert`、`key`。
 
+注册完成后，在同一监听行的 `security` 中设置 `"clientAuth":"require"` 和 `"ca":"client-issuer.pem"`，以原端口重载。持有该 CA 签发证书的客户端才能打开会话。更换服务端密钥时，应在客户端重连前分发新指纹。
+
 监听宿主采用相同的运行时配置，行名使用 `go:link-tcp-listen`。配置服务端证书、私钥和专用于获准客户端的 CA。监听端绑定 IPv4 回环，拨号端可用 `host` 指向 DNS、IPv4 或 IPv6 地址。监听端口填 0 时由系统选择，启动后输出 `link/tcp listening 127.0.0.1:<port>`。每个通过准入的客户端独立挂载会话。卸载行会关闭监听器、进行中的 TLS 握手和已接入的连接。[Go 适配器](../../link/tcp/adapter.go) · [Go bridge](../../link/tcp/bridge.go)
 
 需要自动发现端口时，发布端的 `go:tcp-offer-source` 订阅监听控制服务，接收端的 `go:tcp-offer-dial` 从发现服务选择一个匹配的 `rutis.tcp` v1 入口，配置本机的专属拨号器。CA、证书和私钥放在各自的 TCP 行中，预期服务端身份由接收端配置。[mDNS 配置与双端示例](../../discovery/mdns/README.zh-CN.md)

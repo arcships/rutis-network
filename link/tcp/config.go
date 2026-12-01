@@ -34,9 +34,11 @@ type config struct {
 
 func (c config) plain() bool { return c.Security != nil && c.Security.Mode == "plain" }
 
+func (c config) mutualTLS() bool { return c.Security == nil || c.Security.ClientAuth == "require" }
+
 func (c config) validateSecurity(dial bool) error {
 	if c.Admission != nil {
-		if !dial && c.Admission.Mode == "open" && c.Admission.GrantDir != "" && c.Security != nil {
+		if !dial && c.Admission.Mode == "open" && c.Admission.GrantDir != "" && !c.mutualTLS() {
 			return errors.New("enrolled OPEN requires mTLS")
 		}
 		if c.plain() || c.Security != nil && c.Security.VerifyServer == "none" {
