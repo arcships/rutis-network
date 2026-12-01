@@ -67,7 +67,7 @@ func newControl(row context.Context, cfg config, sessions Sessions, dial bool, o
 		state: snapshot{Role: role, Desired: "stopped", Phase: "idle", Config: options},
 	}
 	c.state.SecurityMode = "mtls"
-	if cfg.Security != nil {
+	if !cfg.mutualTLS() {
 		c.state.SecurityMode = cfg.Security.Mode
 	}
 	c.notify()

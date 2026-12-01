@@ -45,3 +45,43 @@ func TestSharedPinVectorsAndCertificateUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitClientCertificatePolicy(t *testing.T) {
+	p := SecurityPolicy{Mode: "tls", ClientAuth: "require", CA: "ca", Cert: "cert", Key: "key"}
+	if err := p.validate(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.validate(true); err == nil {
+		t.Error("dialer accepted listener clientAuth")
+	}
+	c := newControl(t.Context(), config{Security: &p}, Sessions{}, false, settings{})
+	c.state.Connections = 1
+	if status := c.snapshot(); status.SecurityMode != "mtls" || status.PeerAuth != "certificate" {
+		t.Errorf("wrong protection: %+v", status)
+	}
+	p.CA = ""
+	if err := p.validate(false); err == nil {
+		t.Error("require accepted without client CA")
+	}
+	p.ClientAuth, p.CA = "none", "ca"
+	if err := p.validate(false); err == nil {
+		t.Error("anonymous listener accepted an unused client CA")
+	}
+}
+
+func TestHostCredentialPolicy(t *testing.T) {
+	for _, auth := range []string{"none", "require"} {
+		p := SecurityPolicy{Mode: "tls", ClientAuth: auth}
+		c := config{Security: &p, CredentialService: "identity"}
+		if err := c.validateSecurity(false); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.validateSecurity(true); err == nil {
+			t.Fatal("dialer accepted a listener-only credential policy")
+		}
+		p.Cert = "file"
+		if err := c.validateSecurity(false); err == nil {
+			t.Fatal("listener accepted mixed credential sources")
+		}
+	}
+}

@@ -295,6 +295,19 @@ func TestListenerReportsHandshakeFailureWhileRowIsRunning(t *testing.T) {
 }
 
 func TestListenerWaitsForDynamicIdentityAtHandshake(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		policy *SecurityPolicy
+	}{
+		{"legacy", nil},
+		{"explicit", &SecurityPolicy{Mode: "tls", ClientAuth: "require"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkDynamicListenerIdentity(t, tc.policy) })
+	}
+}
+
+func checkDynamicListenerIdentity(t *testing.T, policy *SecurityPolicy) {
+	t.Helper()
 	server, client := testTLSConfigs(t)
 	cert := server.Certificates[0]
 	der, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
@@ -303,7 +316,7 @@ func TestListenerWaitsForDynamicIdentityAtHandshake(t *testing.T) {
 	}
 	chain := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})
 	material := tlsMaterial{CA: chain, Cert: chain, Key: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})}
-	c := newControl(t.Context(), config{BindHost: "127.0.0.1"}, Sessions{}, false, settings{})
+	c := newControl(t.Context(), config{BindHost: "127.0.0.1", Security: policy}, Sessions{}, false, settings{})
 	var revision atomic.Int32
 	c.credentials = func(ctx context.Context, role string) (tlsMaterial, error) {
 		if revision.Load() == 2 {

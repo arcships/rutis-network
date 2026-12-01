@@ -7,7 +7,7 @@ import { createConnection, createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import { rootCertificates } from 'node:tls'
-import dial from '../../dial.ts'
+import { createTcpDial } from '../src/dial.ts'
 import { manager } from './fixtures/manager.mjs'
 import { exec, row, setup, startHost } from './fixtures/hosts.mjs'
 
@@ -34,9 +34,27 @@ test('Go and TypeScript clients, mTLS admission, chunked echo, row unload and re
       }
     },
   }
+  let control, snapshot
+  const dial = createTcpDial((c) => {
+    control = c
+    snapshot = c.waitEvents({})
+  })
   await assert.rejects(dial.apply(ctx, { ...config, ca: wrongCa }), (error) =>
     ['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN'].includes(error.code),
   )
+  const ended = async () =>
+    (await control.waitEvents((await snapshot).cursor)).events
+      .filter((e) => e.stage === 'ended')
+      .map((e) => e.reason)
+  assert.deepEqual(await ended(), ['certificate-rejected'])
+  await assert.rejects(
+    dial.apply(ctx, {
+      port,
+      security: { mode: 'tls', pin: { algorithm: 'sha256-spki', hex: '00'.repeat(32) } },
+    }),
+    { code: 'pin-mismatch' },
+  )
+  assert.deepEqual(await ended(), ['pin-mismatch'])
   assert.equal(opened, 0)
   const denied = await startHost(env, 'denied', [row('dial', 'go:link-tcp-dial', { ...config, ca: wrongCa })])
   await denied.waitFor(/certificate-rejected/)
@@ -97,7 +115,7 @@ test('explicit plain Go and Node clients call a plain Go listener', async (t) =>
   }
 })
 
-test('pinned Go and Node clients on first contact without client credentials', async (t) => {
+test('Go and Node pin first contact and follow a server key rotation', async (t) => {
   const env = await setup(t)
   const proof = randomUUID()
   const cert = join(env.dir, 'pinned.pem'),
@@ -120,11 +138,18 @@ test('pinned Go and Node clients on first contact without client credentials', a
     '-out',
     cert,
   ])
+  const isolate = { 'listener-identity': 'local' }
   const server = await startHost(env, 'pin-server', [
-    row('accept', 'go:link-tcp-listen', {
-      port: 0,
-      security: { mode: 'tls', clientAuth: 'none', cert, key },
-    }),
+    { ...row('identity', 'test/fixtures/tls-credentials.mjs', { cert, key }), isolate },
+    {
+      ...row('accept', 'go:link-tcp-listen', {
+        port: 0,
+        credentialService: 'listener-identity',
+        security: { mode: 'tls', clientAuth: 'none' },
+      }),
+      inject: ['listener-identity'],
+      isolate,
+    },
     row('beacon', 'test/fixtures/witness.mjs', { proof }),
   ])
   const port = Number((await server.waitFor(/link\/tcp listening 127\.0\.0\.1:(\d+)/))[1])
@@ -164,6 +189,28 @@ test('pinned Go and Node clients on first contact without client credentials', a
     ])
     await rejected.waitFor(/pin-mismatch/)
   }
+
+  // The mounted listener asks the host again on each handshake.
+  await writeFile(cert, await readFile(env.identity.cert))
+  await writeFile(key, await readFile(env.identity.key))
+  const rotated = new X509Certificate(await readFile(env.identity.cert)).publicKey
+  const nextPin = {
+    algorithm: 'sha256-spki',
+    hex: createHash('sha256')
+      .update(rotated.export({ format: 'der', type: 'spki' }))
+      .digest('hex'),
+  }
+  for (const [id, plugin] of [
+    ['go', 'go:link-tcp-dial'],
+    ['node', '../dial.ts'],
+  ]) {
+    const client = await startHost(env, id + '-rotation', [
+      row('dial', plugin, { port, security: { mode: 'tls', pin: pins[0] } }),
+    ])
+    await client.waitFor(/pin-mismatch/)
+    await client.reload([row('dial', plugin, { port, security: { mode: 'tls', pin: nextPin } })])
+    await client.call(proof)
+  }
 })
 
 test('unloading during initial backoff cancels the next TCP connection', { timeout: 30000 }, async (t) => {
@@ -191,7 +238,7 @@ test('unloading during initial backoff cancels the next TCP connection', { timeo
   assert.equal(attempts, 1)
 })
 
-test('Go and Node redeem separate invitations and enroll keys before acknowledged mTLS RPC', async (t) => {
+test('Go and Node enroll before the same listener switches to mandatory client certificates', async (t) => {
   const env = await setup(t),
     marker = randomUUID(),
     { cert, key } = env.identity
@@ -222,32 +269,29 @@ test('Go and Node redeem separate invitations and enroll keys before acknowledge
     '-out',
     ca,
   ])
-  async function listen(id, config) {
-    const host = await startHost(env, id, [
-      row('accept', 'go:link-tcp-listen', { port: 0, ...config }),
-      row('beacon', 'test/fixtures/witness.mjs', { proof: marker }),
-    ])
-    return Number((await host.waitFor(/link\/tcp listening 127\.0\.0\.1:(\d+)/))[1])
-  }
+  const witness = row('beacon', 'test/fixtures/witness.mjs', { proof: marker })
+  const listen = (port, security, admission) => [
+    row('accept', 'go:link-tcp-listen', { port, security, admission }),
+    witness,
+  ]
+  const listening = /link\/tcp listening 127\.0\.0\.1:(\d+)/
   const service = { mode: 'tls', clientAuth: 'none', cert, key }
-  const ports = {}
-  for (const mode of ['invite', 'enroll']) {
-    ports[mode] = await listen('srv-' + mode, {
-      security: service,
-      admission: {
-        mode,
-        audience: 'office',
-        grantDir: env.dir,
-        ...(mode === 'enroll' ? { issuerCert: ca, issuerKey: caKey } : {}),
-      },
-    })
+  const grant = { audience: 'office', grantDir: env.dir }
+  const invite = await startHost(env, 'srv-invite', listen(0, service, { ...grant, mode: 'invite' }))
+  const enroll = await startHost(
+    env,
+    'srv-enroll',
+    listen(0, service, {
+      ...grant,
+      mode: 'enroll',
+      issuerCert: ca,
+      issuerKey: caKey,
+    }),
+  )
+  const ports = {
+    invite: Number((await invite.waitFor(listening))[1]),
+    enroll: Number((await enroll.waitFor(listening))[1]),
   }
-  const mtls = await listen('srv-mtls', {
-    ca,
-    cert,
-    key,
-    admission: { mode: 'open', grantDir: env.dir, audience: 'office' },
-  })
   for (const [id, plugin] of [
     ['go', 'go:link-tcp-dial'],
     ['node', '../dial.ts'],
@@ -289,12 +333,30 @@ test('Go and Node redeem separate invitations and enroll keys before acknowledge
       const replay = await startHost(env, id + '-replay-' + mode, [row('dial', plugin, config)])
       await replay.waitFor(/admission-denied/)
     }
+  }
+
+  const mtls = ports.enroll
+  const offset = enroll.output().length
+  await enroll.reload(listen(mtls, { ...service, clientAuth: 'require', ca }, { ...grant, mode: 'open' }))
+  assert.equal(Number((await enroll.waitFor(listening, offset))[1]), mtls)
+  const denied = await startHost(env, 'no-client-cert', [
+    row('dial', 'go:link-tcp-dial', {
+      port: mtls,
+      security: { mode: 'tls', pin },
+      admission: { mode: 'open' },
+    }),
+  ])
+  await denied.waitFor(/certificate-rejected/)
+  for (const [id, plugin] of [
+    ['go', 'go:link-tcp-dial'],
+    ['node', '../dial.ts'],
+  ]) {
     const admitted = await startHost(env, id + '-mtls', [
       row('dial', plugin, {
         port: mtls,
         ca: cert,
-        cert: certificateOut,
-        key: enrollmentKey,
+        cert: join(env.dir, id + '-new.pem'),
+        key: join(env.dir, id + '-new.key'),
         admission: { mode: 'open' },
       }),
     ])

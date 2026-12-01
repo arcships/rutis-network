@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 )
@@ -25,6 +26,7 @@ type SecurityPolicy struct {
 	VerifyServer string     `json:"verifyServer,omitempty"`
 	Mode         string     `json:"mode"`
 	ClientAuth   string     `json:"clientAuth,omitempty"`
+	CA           string     `json:"ca,omitempty"`
 	Cert         string     `json:"cert,omitempty"`
 	Key          string     `json:"key,omitempty"`
 	Pin          *ServerPin `json:"pin,omitempty"`
@@ -59,6 +61,9 @@ func (pin *ServerPin) digest() ([]byte, error) {
 }
 
 func (p SecurityPolicy) validate(dial bool) error {
+	if p.CA != "" && (dial || p.ClientAuth != "require") {
+		return errors.New("security.ca requires a listener with clientAuth require")
+	}
 	if p.VerifyServer != "" {
 		if dial && p.Mode == "tls" && p.VerifyServer == "none" && p.ClientAuth == "" && p.Cert == "" && p.Key == "" && p.Pin == nil {
 			return nil
@@ -75,7 +80,7 @@ func (p SecurityPolicy) validate(dial bool) error {
 			_, err := p.Pin.digest()
 			return err
 		}
-		if !dial && p.ClientAuth == "none" && p.Cert != "" && p.Key != "" && p.Pin == nil {
+		if !dial && (p.ClientAuth == "none" || p.ClientAuth == "require" && p.CA != "") && p.Cert != "" && p.Key != "" && p.Pin == nil {
 			return nil
 		}
 	}
@@ -88,6 +93,15 @@ func (p SecurityPolicy) tlsConfig(dial bool) (*tls.Config, error) {
 	}
 	if p.Mode == "plain" {
 		return nil, nil
+	}
+	if p.ClientAuth == "require" {
+		cfg, err := LoadTLSCredentials(p.CA, p.Cert, p.Key)
+		if err != nil {
+			return nil, err
+		}
+		cfg.MinVersion = tls.VersionTLS13
+		cfg.SessionTicketsDisabled = true
+		return cfg, nil
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, SessionTicketsDisabled: true}
 	if !dial {
@@ -150,6 +164,10 @@ func securitySchema(dial bool) map[string]any {
 	variants := []map[string]any{plain, {"type": "object", "required": required, "properties": fields, "additionalProperties": false}}
 	if dial {
 		variants = append(variants, map[string]any{"type": "object", "required": []string{"mode", "verifyServer"}, "properties": map[string]any{"mode": map[string]any{"const": "tls"}, "verifyServer": map[string]any{"const": "none"}}, "additionalProperties": false})
+	} else {
+		mutual := maps.Clone(fields)
+		mutual["clientAuth"], mutual["ca"] = map[string]any{"const": "require"}, text
+		variants = append(variants, map[string]any{"type": "object", "required": append(required, "ca"), "properties": mutual, "additionalProperties": false})
 	}
 	return map[string]any{"oneOf": variants}
 }
