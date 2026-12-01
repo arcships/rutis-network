@@ -298,10 +298,10 @@ type relayFixture struct {
 // Each relay slot has its own lifetime. Frames sent before the other role
 // joins are dropped, and replacing one role leaves the other socket alive.
 func testRelay(t *testing.T, publicClientKey []byte) *relayFixture {
-	return testRelayWithWriteTimeout(t, publicClientKey, time.Second)
+	return testRelayWithWriteTimeout(t, publicClientKey, []byte("second-grant"), time.Second)
 }
 
-func testRelayWithWriteTimeout(t *testing.T, publicClientKey []byte, writeTimeout time.Duration) *relayFixture {
+func testRelayWithWriteTimeout(t *testing.T, publicClientKey, binding []byte, writeTimeout time.Duration) *relayFixture {
 	relay := &relayFixture{droppedOffer: make(chan struct{})}
 	markDropped := sync.OnceFunc(func() { close(relay.droppedOffer) })
 	var duplicateOffer sync.Once
@@ -324,7 +324,7 @@ func testRelayWithWriteTimeout(t *testing.T, publicClientKey []byte, writeTimeou
 	if err != nil {
 		t.Fatal(err)
 	}
-	observer := Credentials{Role: "daemon", Binding: []byte("second-grant"), PrivateKey: observerKey.Bytes(), PeerKey: publicClientKey}
+	observer := Credentials{Role: "daemon", Binding: binding, PrivateKey: observerKey.Bytes(), PeerKey: publicClientKey}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		role := strings.TrimPrefix(r.URL.Path, "/")
 		if (role != "client" && role != "daemon") || r.URL.Query().Get("ticket") != "test-private-ticket" {

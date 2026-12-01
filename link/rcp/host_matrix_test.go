@@ -53,7 +53,7 @@ func newHostPairRoute(t *testing.T, path, id string, goPeer bool) hostPairRoute 
 	if path == "relay" {
 		// The device probes use a 10-second heartbeat and tolerate three missed beats.
 		// Give a slow receiver the same write budget as the endpoints.
-		relay := testRelayWithWriteTimeout(t, daemon.PeerKey, 30*time.Second)
+		relay := testRelayWithWriteTimeout(t, daemon.PeerKey, daemon.Binding, 30*time.Second)
 		client.Address = relay.url + "/client?ticket=test-private-ticket"
 		daemon.Address = relay.url + "/daemon?ticket=test-private-ticket"
 	} else if goPeer {
