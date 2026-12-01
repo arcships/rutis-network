@@ -68,3 +68,20 @@ func TestExplicitClientCertificatePolicy(t *testing.T) {
 		t.Error("anonymous listener accepted an unused client CA")
 	}
 }
+
+func TestHostCredentialPolicy(t *testing.T) {
+	for _, auth := range []string{"none", "require"} {
+		p := SecurityPolicy{Mode: "tls", ClientAuth: auth}
+		c := config{Security: &p, CredentialService: "identity"}
+		if err := c.validateSecurity(false); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.validateSecurity(true); err == nil {
+			t.Fatal("dialer accepted a listener-only credential policy")
+		}
+		p.Cert = "file"
+		if err := c.validateSecurity(false); err == nil {
+			t.Fatal("listener accepted mixed credential sources")
+		}
+	}
+}

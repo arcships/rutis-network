@@ -148,11 +148,21 @@ func (c *control) identity(ctx context.Context) (*tls.Config, error) {
 		return nil, errCredentials
 	}
 	pair, e := tls.X509KeyPair(m.Cert, m.Key)
-	pool := x509.NewCertPool()
-	if e != nil || !pool.AppendCertsFromPEM(m.CA) {
+	if e != nil {
 		return nil, errCredentials
 	}
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, RootCAs: pool, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert, SessionTicketsDisabled: true}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}, SessionTicketsDisabled: true}
+	if c.config.Security == nil {
+		cfg.MinVersion = tls.VersionTLS12
+	}
+	if c.config.mutualTLS() {
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(m.CA) {
+			return nil, errCredentials
+		}
+		cfg.RootCAs, cfg.ClientCAs = pool, pool
+		cfg.ClientAuth = tls.RequireAndVerifyClientCert
+	}
 	return c.config.negotiation(cfg, nil)
 }
 

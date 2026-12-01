@@ -138,11 +138,18 @@ test('Go and Node pin first contact and follow a server key rotation', async (t)
     '-out',
     cert,
   ])
+  const isolate = { 'listener-identity': 'local' }
   const server = await startHost(env, 'pin-server', [
-    row('accept', 'go:link-tcp-listen', {
-      port: 0,
-      security: { mode: 'tls', clientAuth: 'none', cert, key },
-    }),
+    { ...row('identity', 'test/fixtures/tls-credentials.mjs', { cert, key }), isolate },
+    {
+      ...row('accept', 'go:link-tcp-listen', {
+        port: 0,
+        credentialService: 'listener-identity',
+        security: { mode: 'tls', clientAuth: 'none' },
+      }),
+      inject: ['listener-identity'],
+      isolate,
+    },
     row('beacon', 'test/fixtures/witness.mjs', { proof }),
   ])
   const port = Number((await server.waitFor(/link\/tcp listening 127\.0\.0\.1:(\d+)/))[1])
@@ -183,16 +190,9 @@ test('Go and Node pin first contact and follow a server key rotation', async (t)
     await rejected.waitFor(/pin-mismatch/)
   }
 
-  // Rotate the server identity on the same row and port. Try both pins on fresh handshakes.
-  const offset = server.output().length
-  await server.reload([
-    row('accept', 'go:link-tcp-listen', {
-      port,
-      security: { mode: 'tls', clientAuth: 'none', cert: env.identity.cert, key: env.identity.key },
-    }),
-    row('beacon', 'test/fixtures/witness.mjs', { proof }),
-  ])
-  assert.equal(Number((await server.waitFor(/link\/tcp listening 127\.0\.0\.1:(\d+)/, offset))[1]), port)
+  // The mounted listener asks the host again on each handshake.
+  await writeFile(cert, await readFile(env.identity.cert))
+  await writeFile(key, await readFile(env.identity.key))
   const rotated = new X509Certificate(await readFile(env.identity.cert)).publicKey
   const nextPin = {
     algorithm: 'sha256-spki',

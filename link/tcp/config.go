@@ -52,8 +52,14 @@ func (c config) validateSecurity(dial bool) error {
 		return errors.New("bindHost requires a listener IP address")
 	}
 	if c.CredentialService != "" {
-		if c.Security != nil || c.CA != "" || c.Cert != "" || c.Key != "" {
-			return errors.New("choose one mTLS credential source")
+		if c.CA != "" || c.Cert != "" || c.Key != "" {
+			return errors.New("choose one TLS credential source")
+		}
+		if p := c.Security; p != nil {
+			if dial || p.Mode != "tls" || (p.ClientAuth != "none" && p.ClientAuth != "require") ||
+				p.CA != "" || p.Cert != "" || p.Key != "" || p.Pin != nil || p.VerifyServer != "" || c.ServerName != "" {
+				return errors.New("credentialService with security requires a TLS listener policy without files")
+			}
 		}
 		return nil
 	}
@@ -92,9 +98,17 @@ func schema(dial bool) map[string]any {
 	for _, field := range []string{"ca", "cert", "key", "servername"} {
 		securityProps[field] = false
 	}
+	securityProps["credentialService"] = false
+	providerProps := map[string]any{"ca": false, "cert": false, "key": false, "security": false}
+	if !dial {
+		policy := map[string]any{"type": "object", "required": []string{"mode", "clientAuth"}, "additionalProperties": false,
+			"properties": map[string]any{"mode": map[string]any{"const": "tls"}, "clientAuth": map[string]any{"enum": []string{"none", "require"}}}}
+		props["security"] = map[string]any{"oneOf": []any{securityProps["security"], policy}}
+		providerProps["security"] = policy
+	}
 	return map[string]any{
 		"type": "object", "properties": props, "oneOf": []map[string]any{
-			{"required": []string{"credentialService"}, "properties": map[string]any{"ca": false, "cert": false, "key": false, "security": false}}, {"required": []string{"ca", "cert", "key"}, "properties": map[string]any{"security": false}},
+			{"required": []string{"credentialService"}, "properties": providerProps}, {"required": []string{"ca", "cert", "key"}, "properties": map[string]any{"security": false}},
 			{"required": []string{"security"}, "properties": securityProps, "additionalProperties": false},
 		},
 		"anyOf": []map[string]any{
