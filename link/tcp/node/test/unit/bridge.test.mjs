@@ -48,13 +48,14 @@ test('split headers, coalesced and empty messages, ordered asynchronous receives
   const received = []
   const first = Promise.withResolvers()
   const release = Promise.withResolvers()
-  const { done, ends } = await attach(socket, async (bytes) => {
+  const { done, ends, far } = await attach(socket, async (bytes) => {
     received.push(bytes.toString())
     if (received.length === 1) {
       first.resolve()
       await release.promise
     }
   })
+  assert.equal(Object.hasOwn(far, 'channelBinding'), false)
   const messages = ['first', '', 'last'].map((text) => frame(Buffer.from(text)))
   peer.write(messages[0].subarray(0, 2))
   await setImmediate()

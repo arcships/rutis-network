@@ -16,6 +16,12 @@ On rutis 0.23.0, applications transfer large values in chunks and reassemble the
 
 Session protocol 5 handles transparent chunking of a single large call. In 0.23.0, `sessions.open(far)` cannot advertise the transport's frame limit, so an encoded message over 16 MiB can close the connection. When a rutis release exposes that limit, the plugin will declare 16 MiB and the host suite will exercise a single 17 MiB call, checking that each frame fits, the complete value is delivered once and the connection stays usable. [Upstream issue and measured behavior](https://github.com/arcships/rutis/issues/1411)
 
+## TLS channel binding at session open
+
+A host that provides `rutis/sessions` can read `far.channelBinding` in `open(far)` (Go: `far.ChannelBinding`). The Go and Node TCP bridges supply it when handed the TLS 1.3 socket itself after admission. Plain streams, TLS 1.2 and adapters without a binding omit the field. A provider that requires a binding for authentication must check its presence and type before accepting the session.
+
+The record has `type: "tls-exporter"` and `data` containing 32 raw bytes (Go `[]byte`, Node `Uint8Array`). Both ends derive the same public value for that connection. Parallel connections and reconnects each derive their own value, even with the same certificate. The host authenticates its peer using its application credentials. Use the binding bytes as input to a single channel-bound authentication exchange on that connection and close the connection when the upper-layer protocol ends. Hosts that only need framing can continue to use `far.send` and `far.close`. [RFC 9266 §§2, 4](https://www.rfc-editor.org/rfc/rfc9266.html#section-2)
+
 ## Dial, listen and reconnect
 
 - Go listen binds to `127.0.0.1`. Dial defaults to the same address and also accepts DNS, IPv4 and IPv6 targets. A listener may bind port zero and reports its assigned port. Both ends verify peer certificates. Only locally authenticated mutual TLS sockets reach the bridge. Isolated framing tests may use raw loopback TCP.

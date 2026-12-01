@@ -1,10 +1,16 @@
 // TCP byte framing for an already-admitted socket. Admission belongs to the caller.
 import type { Socket } from 'node:net'
+import { TLSSocket } from 'node:tls'
 
 export type Close = { kind: 'done' | 'replaced' } | { kind: 'rejected'; reason: string }
 type MaybeAsync<T> = T | Promise<T>
+interface Far {
+  send(message: Uint8Array): Promise<void>
+  close(why: Close): void
+  channelBinding?: { type: 'tls-exporter'; data: Uint8Array }
+}
 export interface Sessions {
-  open(far: { send(message: Uint8Array): Promise<void>; close(why: Close): void }): MaybeAsync<{
+  open(far: Far): MaybeAsync<{
     receive(message: Uint8Array): MaybeAsync<void>
     end(why: Close): MaybeAsync<void>
   }>
@@ -103,13 +109,22 @@ export async function openTcp(socket: Socket, sessions: Sessions, signal?: Abort
   try {
     if (socket.destroyed) throw framingError('connection-closed', 'TCP connection closed before open')
     signal?.throwIfAborted()
-    near = await sessions.open({
+    // Send the callbacks and optional data as record fields across rutis runtimes.
+    const far: Far = {
+      [Symbol.for('rutis.session.record')]: true,
       send,
       close() {
         sessionClosed = true
         socket.destroy()
       },
-    })
+    }
+    if (socket instanceof TLSSocket && socket.getProtocol() === 'TLSv1.3') {
+      far.channelBinding = {
+        type: 'tls-exporter',
+        data: socket.exportKeyingMaterial(32, 'EXPORTER-Channel-Binding', Buffer.alloc(0)),
+      }
+    }
+    near = await sessions.open(far)
   } catch (error) {
     socket.destroy()
     throw error
