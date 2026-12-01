@@ -86,23 +86,35 @@ func readBearer(path string) (string, error) {
 
 func schema(listen bool) map[string]any {
 	text := map[string]any{"type": "string", "minLength": 1}
+	// The outer schema requires non-null values. Using null in a branch
+	// excludes that option on hosts that ignore not and boolean schemas.
+	absent := map[string]any{"type": "null"}
 	props := map[string]any{"address": text, "tlsService": text, "credentialService": text, "tokenFile": text, "lifecycleService": text, "anonymous": map[string]any{"type": "boolean"}}
 	var tlsChoice map[string]any
 	if listen {
 		props["cert"], props["key"] = text, text
 		tlsChoice = map[string]any{"oneOf": []map[string]any{
-			{"required": []string{"cert", "key"}, "properties": map[string]any{"tlsService": false}},
-			{"required": []string{"tlsService"}, "properties": map[string]any{"cert": false, "key": false}},
+			{"required": []string{"cert", "key"}, "properties": map[string]any{"tlsService": absent}},
+			{"required": []string{"tlsService"}, "properties": map[string]any{"cert": absent, "key": absent}},
 		}}
 	} else {
 		props["ca"] = text
-		tlsChoice = map[string]any{"not": map[string]any{"required": []string{"ca", "tlsService"}}}
+		tlsChoice = map[string]any{"anyOf": []map[string]any{
+			{"properties": map[string]any{"ca": absent}},
+			{"properties": map[string]any{"tlsService": absent}},
+		}}
 	}
-	bearerChoice := map[string]any{"oneOf": []map[string]any{{"required": []string{"tokenFile"}}, {"required": []string{"credentialService"}}}}
+	bearerChoice := map[string]any{"oneOf": []map[string]any{
+		{"required": []string{"tokenFile"}, "properties": map[string]any{"credentialService": absent}},
+		{"required": []string{"credentialService"}, "properties": map[string]any{"tokenFile": absent}},
+	}}
 	return map[string]any{"type": "object", "properties": props, "required": []string{"address"}, "additionalProperties": false,
 		"oneOf": []map[string]any{
 			{"properties": map[string]any{"anonymous": map[string]any{"const": false}}, "allOf": []map[string]any{bearerChoice, tlsChoice}},
-			{"required": []string{"anonymous"}, "properties": map[string]any{"anonymous": map[string]any{"const": true}, "tokenFile": false, "credentialService": false, "tlsService": false, "ca": false, "cert": false, "key": false}},
+			{"required": []string{"anonymous"}, "properties": map[string]any{
+				"anonymous": map[string]any{"const": true}, "tokenFile": absent, "credentialService": absent,
+				"tlsService": absent, "ca": absent, "cert": absent, "key": absent,
+			}},
 		}}
 }
 

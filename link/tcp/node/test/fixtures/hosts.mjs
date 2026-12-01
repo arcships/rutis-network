@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 
 export const exec = promisify(execFile)
 export const project = fileURLToPath(new URL('../../', import.meta.url))
-const host = join(project, 'node_modules', '@arcships', 'rutis-host', 'bin', 'rutis-host.mjs')
+export const host = join(project, 'node_modules', '@arcships', 'rutis-host', 'bin', 'rutis-host.mjs')
 
 export async function setup(t, { pluginDir } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'link-hosts-'))
