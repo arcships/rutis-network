@@ -3,14 +3,14 @@ module github.com/arcships/rutis-network/link/webrtc
 go 1.26.0
 
 require (
-	github.com/arcships/rutis-network/link/tcp v0.2.0
+	github.com/arcships/rutis-network/link/tcp v0.3.0
 	github.com/arcships/rutis/go/rutis v0.23.0
 	github.com/pion/turn/v5 v5.1.3
 	github.com/pion/webrtc/v4 v4.2.29
 )
 
 require (
-	github.com/arcships/rutis-network/link/lifecycle v0.1.0
+	github.com/arcships/rutis-network/link/lifecycle v0.2.0
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/pion/datachannel v1.6.4 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
