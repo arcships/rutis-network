@@ -1,5 +1,5 @@
 {
   "name": "rutis-rcp-host-acceptance",
   "private": true,
-  "devDependencies": { "@arcships/rutis-host": "0.25.0" }
+  "devDependencies": { "@arcships/rutis-host": "0.25.1" }
 }

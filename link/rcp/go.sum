@@ -2,8 +2,8 @@ github.com/arcships/rutis-network/link/lifecycle v0.1.0 h1:njwMo0VqxxqD93gImzczj
 github.com/arcships/rutis-network/link/lifecycle v0.1.0/go.mod h1:rdW9Pc9EtXgNwunp3oc/8VpCjxybv7gDBzBqIvxpZnM=
 github.com/arcships/rutis-network/link/tcp v0.2.0 h1:yFJ+a0cGOowWf+DcCwYF4yYJGW59dU4cJCd6BqTrW8Y=
 github.com/arcships/rutis-network/link/tcp v0.2.0/go.mod h1:gsAw0RGHnuciYySXCG+KocUZnx9qNdcgPtsr7/cNzn4=
-github.com/arcships/rutis/go/rutis v0.25.0 h1:dfpMmAbaMp7xK4gFLt5awiGGuGxFlQ4pUIx08KtGfeQ=
-github.com/arcships/rutis/go/rutis v0.25.0/go.mod h1:JLxW7fPIlGfD7O0VeBXIQd+Mdya5ZYprMhBIAUSQ258=
+github.com/arcships/rutis/go/rutis v0.25.1 h1:6WSXO4dVD2jhRBQpErAgS5rqaaUBPyRb/1v6ZQ4mobo=
+github.com/arcships/rutis/go/rutis v0.25.1/go.mod h1:JLxW7fPIlGfD7O0VeBXIQd+Mdya5ZYprMhBIAUSQ258=
 github.com/flynn/noise v1.1.0 h1:KjPQoQCEFdZDiP03phOvGi11+SVVhBG2wOWAorLsstg=
 github.com/flynn/noise v1.1.0/go.mod h1:xbMo+0i6+IGbYdJhF31t2eR1BIU0CYc12+BNAKwUTag=
 github.com/gorilla/websocket v1.5.3 h1:saDtZ6Pbx/0u+bgYQ3q96pZgCzfhKXGPqt7kZ72aNNg=

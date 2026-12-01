@@ -1,13 +1,13 @@
 {
-  "originHash" : "de0b5d1a451bf4aeea6becda2dff519009abf7995991ef8b3a72d620bc8ebaae",
+  "originHash" : "bebea45840b547738dc3e6c8c9fe50f0e1792389fb91fc43c93ebf34d3b310f2",
   "pins" : [
     {
       "identity" : "rutis",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/arcships/rutis.git",
       "state" : {
-        "revision" : "be6dc10ff2fb5130158d471e5ae9ac1740136fab",
-        "version" : "0.25.0"
+        "revision" : "83e1a9b4ac231f2098975759ab7760c61bb5f6bc",
+        "version" : "0.25.1"
       }
     },
     {

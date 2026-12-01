@@ -6,7 +6,7 @@ swift="$repo/link/rcp/swift-host"
 if [ -z "${RUTIS_SDK:-}" ]; then
     sdk_dir=$(mktemp -d)
     trap 'rm -rf "$sdk_dir"' EXIT
-    git clone --quiet --depth 1 --branch v0.25.0 https://github.com/arcships/rutis.git "$sdk_dir"
+    git clone --quiet --depth 1 --branch v0.25.1 https://github.com/arcships/rutis.git "$sdk_dir"
     RUTIS_SDK="$sdk_dir"
 fi
 export RUTIS_SDK
