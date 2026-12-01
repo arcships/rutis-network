@@ -3,6 +3,7 @@ package tcp
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -38,11 +39,55 @@ func TestFraming(t *testing.T) {
 	}
 }
 
+func TestTLSChannelBinding(t *testing.T) {
+	for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+		t.Run(tls.VersionName(version), func(t *testing.T) {
+			serverConfig, clientConfig := testTLSConfigs(t)
+			clientConfig.MaxVersion = version
+			rawServer, rawClient := net.Pipe()
+			defer rawServer.Close()
+			defer rawClient.Close()
+			server, client := tls.Server(rawServer, serverConfig), tls.Client(rawClient, clientConfig)
+			if channelBinding(server) != nil {
+				t.Fatal("binding before handshake")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			handshake := make(chan error, 1)
+			go func() { handshake <- server.HandshakeContext(ctx) }()
+			if err := client.HandshakeContext(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-handshake; err != nil {
+				t.Fatal(err)
+			}
+			binding := channelBinding(server)
+			if version == tls.VersionTLS12 {
+				if binding != nil {
+					t.Fatal("unexpected binding on TLS 1.2")
+				}
+				return
+			}
+			peer := client.ConnectionState()
+			want, err := peer.ExportKeyingMaterial("EXPORTER-Channel-Binding", []byte{}, 32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if binding == nil || binding.Type != "tls-exporter" || !bytes.Equal(binding.Data, want) {
+				t.Fatal("binding differs from the peer's RFC 9266 exporter")
+			}
+		})
+	}
+}
+
 func TestEchoInOrder(t *testing.T) {
 	local, remote := net.Pipe()
 	defer remote.Close()
 	endCalls := 0
 	done, err := Open(t.Context(), local, Sessions{Open: func(_ context.Context, far Far) (Near, error) {
+		if far.ChannelBinding != nil {
+			t.Fatal("unexpected binding on a plain stream")
+		}
 		return Near{
 			Receive: func(_ context.Context, data []byte) error { return far.Send(data) },
 			End: func(_ context.Context, why CloseReason) error {

@@ -3,6 +3,7 @@ package tcp
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -28,8 +29,32 @@ type Sessions struct {
 
 // Far gives the session access to the admitted connection.
 type Far struct {
-	Send  func([]byte) error `json:"send"`
-	Close func(CloseReason)  `json:"close"`
+	Send           func([]byte) error `json:"send"`
+	Close          func(CloseReason)  `json:"close"`
+	ChannelBinding *ChannelBinding    `json:"channelBinding,omitempty"`
+}
+
+// ChannelBinding carries public, connection-specific input to the host's authentication mechanism.
+type ChannelBinding struct {
+	Type string `json:"type"`
+	Data []byte `json:"data"`
+}
+
+func channelBinding(conn net.Conn) *ChannelBinding {
+	secure, ok := conn.(*tls.Conn)
+	if !ok {
+		return nil
+	}
+	state := secure.ConnectionState()
+	if !state.HandshakeComplete || state.Version != tls.VersionTLS13 {
+		return nil
+	}
+	// RFC 9266 section 2 fixes the label, empty context and output length.
+	data, err := state.ExportKeyingMaterial("EXPORTER-Channel-Binding", []byte{}, 32)
+	if err != nil {
+		return nil
+	}
+	return &ChannelBinding{Type: "tls-exporter", Data: data}
 }
 
 // CloseReason is the rutis channel close record. TCP closes both directions.
@@ -132,7 +157,8 @@ func OpenManaged(parent, row context.Context, conn net.Conn, sessions Sessions) 
 		return err
 	}
 	far := Far{
-		Send: send,
+		ChannelBinding: channelBinding(conn),
+		Send:           send,
 		Close: func(CloseReason) {
 			cancel(errFarClosed)
 			closeConn()

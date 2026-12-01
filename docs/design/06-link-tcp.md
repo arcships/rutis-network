@@ -16,6 +16,12 @@ SSH 转发、frp、Tailscale、Cloudflare Access、ADB 和 usbmuxd 都可以提�
 
 一次大调用的透明分块由会话协议 5 负责。0.23.0 的 `sessions.open(far)` 无法声明传输的单帧上限，编码后的整条消息超过 16 MiB 时，bridge 会关闭该连接。待上游发布支持后，插件将声明 16 MiB，并增加单次 17 MiB 调用成功的用例，验证各帧符合上限、完整值只交付一次且连接仍可用。[上游跟踪与对照实测](https://github.com/arcships/rutis/issues/1411)
 
+## 在会话打开时取得 TLS 通道绑定值
+
+提供 `rutis/sessions` 的宿主可以在 `open(far)` 中读取 `far.channelBinding`（Go 为 `far.ChannelBinding`）。Go 和 Node 的 TCP bridge 在直接接收已完成准入的 TLS 1.3 套接字时提供此字段。明文流、TLS 1.2 和不支持通道绑定的适配器省略此字段。需要通道绑定的宿主应在接受会话前检查字段是否存在，以及类型是否符合预期。
+
+记录的 `type` 为 `"tls-exporter"`，`data` 为 32 个原始字节（Go 为 `[]byte`，Node 为 `Uint8Array`）。同一连接的两端独立导出相同的公开值。即使使用同一证书，并发连接和断线重连也各有自己的值。宿主仍用应用凭据验证对端身份，可以将绑定值用于该连接上的一次认证，并在上层协议结束时关闭连接。只需收发消息的宿主可以继续使用 `far.send` 和 `far.close`。[RFC 9266 第 2、4 节](https://www.rfc-editor.org/rfc/rfc9266.html#section-2)
+
 ## 拨号、监听与重连
 
 - Go 监听插件绑定 `127.0.0.1`。拨号默认走同一回环地址，也可指定 DNS、IPv4 或 IPv6 目标。监听端可选端口 0 并报告实际端口。两个方向分别校验证书，只把通过本端双向 TLS 准入的 socket 交给 bridge。隔离的分帧测试可以使用原始回环 TCP。
