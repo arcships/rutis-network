@@ -15,6 +15,7 @@ private final class HostProbe: @unchecked Sendable {
 private struct Fixture: Decodable {
     let address: URL
     let role, peer, readyFile: String
+    let id, peerService: String?
     let privateKey, peerKey, binding: Data
 }
 
@@ -30,6 +31,8 @@ final class InteropTests: XCTestCase {
         guard let path = ProcessInfo.processInfo.environment["RCP_FIXTURE"] else { throw XCTSkip("run the RCP host matrix") }
         let f = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         let dir = URL(fileURLWithPath: f.readyFile)
+        let id = f.id ?? "swift"
+        let service = f.peerService ?? f.peer
         let attempts = Attempts()
         let cleanups = Attempts()
         let grant = RCPGrant(address: f.address, role: f.role == "client" ? .client : .daemon,
@@ -39,16 +42,16 @@ final class InteropTests: XCTestCase {
         let link = RCPHostLink(limits: try RCPLimits(maxMessage: 1 << 20, heartbeatMillis: 10_000), row: row) { attempts.add(); return grant }
         let (installed, context) = AsyncStream<Rutis.Ctx>.makeStream()
         let (unloaded, cleanup) = AsyncStream<Void>.makeStream()
-        let plugin = Rutis.define(Plugin(name: "probe", optional: [f.peer]) { ctx in
-            ctx.provide("swift", HostProbe())
+        let plugin = Rutis.define(Plugin(name: "probe", optional: [service]) { ctx in
+            ctx.provide(id, HostProbe())
             ctx.effect { cleanups.add(); cleanup.finish() }
             context.yield(ctx)
             try Data("ok".utf8).write(to: dir.appendingPathComponent("swift.installed"))
         })
 #if RCP_CANDIDATE
-        let app = try RutisApp(plugins: [plugin], link: link, id: "swift", servicesOnly: f.peer != "go")
+        let app = try RutisApp(plugins: [plugin], link: link, id: id, servicesOnly: f.peer != "go")
 #else
-        let app = try RutisApp(plugins: [plugin], link: link, id: "swift")
+        let app = try RutisApp(plugins: [plugin], link: link, id: id)
 #endif
         try await app.start()
         do {
@@ -67,8 +70,8 @@ final class InteropTests: XCTestCase {
             var it = installed.makeAsyncIterator()
             let next = await it.next()
             let ctx = try XCTUnwrap(next)
-            var remote = try ctx.get(f.peer)
-            while remote == nil { try await Task.sleep(for: .milliseconds(25)); remote = try ctx.get(f.peer) }
+            var remote = try ctx.get(service)
+            while remote == nil { try await Task.sleep(for: .milliseconds(25)); remote = try ctx.get(service) }
             let client = try XCTUnwrap(remote)
             let pattern = "visible-only-at-the-rutis-endpoints-swift/"
             let size = 17 << 20

@@ -3,10 +3,17 @@ package grpclink
 import (
 	"context"
 	"errors"
-	"google.golang.org/grpc/metadata"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/arcships/rutis-network/link/lifecycle"
+	"github.com/arcships/rutis/go/rutis"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 func TestProvidedTLSRequiresFreshRoleCredentials(t *testing.T) {
@@ -92,13 +99,84 @@ func TestDirectoryRefreshScopesHostBearer(t *testing.T) {
 		return "second", nil
 	}
 	for _, want := range []string{"Bearer first", "Bearer second"} {
-		ctx, err := c.directoryContext(metadata.AppendToOutgoingContext(t.Context(), "authorization", "unrelated"))
+		parent := metadata.AppendToOutgoingContext(t.Context(), "authorization", "unrelated")
+		token, err := c.directoryBearer(parent)
+		ctx := directoryAuth(parent, token)
 		if err != nil {
 			t.Fatal(err)
 		}
 		md, _ := metadata.FromOutgoingContext(ctx)
 		if got := md.Get("authorization"); len(got) != 1 || got[0] != want {
 			t.Fatal(got)
+		}
+	}
+}
+
+func TestCredentialFailureBeforeOpeningTunnel(t *testing.T) {
+	_, trust, _ := testIdentities(t)
+	for _, tc := range []struct {
+		name, token string
+		err         error
+		reason      string
+	}{
+		{"unavailable", "", errors.New("temporary"), "provider-unavailable"},
+		{"withdrawn", "", nil, "revoked"},
+		{"explicit denial", "", status.Error(codes.PermissionDenied, "denied"), "revoked"},
+		{"host RPC withdrawal", "", &rutis.RemoteError{Code: "credential-revoked"}, "revoked"},
+		{"malformed", "bad\nvalue", nil, "invalid-credentials"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := lifecycle.New()
+			mark := initialEvents(t, r)
+			c := Client{life: r, row: t.Context(), config: ClientConfig{Address: "127.0.0.1:1", Identity: Identity{CAFile: trust.CAFile}},
+				acquire: func(context.Context, string) (string, error) { return tc.token, tc.err }}
+			if err := c.connect(t.Context(), nil); err == nil {
+				t.Fatal("unexpected admission")
+			}
+			if event := waitForEnd(t, r, mark); event.Reason != tc.reason {
+				t.Fatalf("event reason %q, want %q", event.Reason, tc.reason)
+			}
+		})
+	}
+}
+
+func TestRegionalCredentialFailure(t *testing.T) {
+	x := cloudFixture(t, time.Second)
+	r := lifecycle.New()
+	mark := initialEvents(t, r)
+	var region string
+	c := Client{row: t.Context(), life: r, config: ClientConfig{Address: x.address, Cloud: &CloudConfig{Pair: "jobs", Target: "worker", Region: "east"}},
+		tlsProvider: &tlsProvider{Material: func(_ context.Context, _, address string) (tlsMaterial, error) {
+			region = address
+			return tlsMaterial{}, nil
+		}}}
+	err := c.connect(t.Context(), testConn(t, x.address, x.a))
+	if region == "" || region == x.address || status.Code(err) != codes.FailedPrecondition {
+		t.Fatal(region, err)
+	}
+	if ended := waitForEnd(t, r, mark); ended.Reason != "invalid-credentials" {
+		t.Fatal(ended)
+	}
+}
+
+func TestCloudBearerLimitsAcrossSources(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bearer")
+	for _, size := range []int{4096, 4097, 5000, maxDirectoryBearer, maxDirectoryBearer + 1} {
+		token := strings.Repeat("a", size)
+		if err := os.WriteFile(path, []byte(token+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		file := Client{config: ClientConfig{Cloud: &CloudConfig{BearerFile: path}}}
+		host := Client{config: ClientConfig{Cloud: &CloudConfig{}}, acquire: func(context.Context, string) (string, error) { return token, nil }}
+		for _, c := range []*Client{&file, &host} {
+			got, err := c.directoryBearer(t.Context())
+			if size <= maxDirectoryBearer && (err != nil || got != token) || size > maxDirectoryBearer && err != errInvalidBearer {
+				t.Fatalf("size %d: %v", size, err)
+			}
+		}
+		_, err := host.bearerContext(t.Context())
+		if (err == nil) != (size <= 4096) {
+			t.Fatalf("direct bearer size %d: %v", size, err)
 		}
 	}
 }

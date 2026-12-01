@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis/go/rutis"
 	rtc "github.com/pion/webrtc/v4"
 )
@@ -293,7 +294,7 @@ func (c *control) connect(run context.Context, opts settings, g *grant) error {
 			return errGrant
 		}
 		if !time.Now().Before(onlineUntil) {
-			return errDenied
+			return lifecycle.ErrExpired
 		}
 	}
 	cfg, err := rtcConfig(g, opts.Policy)
@@ -310,7 +311,7 @@ func (c *control) connect(run context.Context, opts settings, g *grant) error {
 	ctx, cancel := context.WithCancelCause(run)
 	defer cancel(errClosed)
 	if !onlineUntil.IsZero() {
-		timer := time.AfterFunc(time.Until(onlineUntil), func() { cancel(errDenied) })
+		timer := time.AfterFunc(time.Until(onlineUntil), func() { cancel(lifecycle.ErrExpired) })
 		defer timer.Stop()
 	}
 	setup, finish := context.WithDeadline(ctx, expiry)

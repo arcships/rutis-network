@@ -49,6 +49,8 @@ internal suspend fun exchange(config: JsonObject, dir: File) {
     fun field(key: String) = config.getValue(key).jsonPrimitive.content
     fun key(name: String) = Base64.getDecoder().decode(field(name))
     val peer = field("peer")
+    val id = config["id"]?.jsonPrimitive?.content ?: "kotlin"
+    val service = config["peerService"]?.jsonPrimitive?.content ?: peer
     val role = if (field("role") == "client") Role.CLIENT else Role.DAEMON
     val grant = Grant(field("address"), role, key("privateKey"), key("peerKey"), key("binding"),
         System.currentTimeMillis() + 300_000)
@@ -73,13 +75,13 @@ internal suspend fun exchange(config: JsonObject, dir: File) {
     } else RcpHostLink(limits, row) { attempts.incrementAndGet(); grant }
     val installed = CompletableDeferred<Ctx>()
     val unloaded = CompletableDeferred<Unit>()
-    val probe = Rutis.define<Rutis.NoConfig>(name = "probe", optional = listOf(peer)) { ctx, _ ->
-        ctx.provide("kotlin", HostProbe())
+    val probe = Rutis.define<Rutis.NoConfig>(name = "probe", optional = listOf(service)) { ctx, _ ->
+        ctx.provide(id, HostProbe())
         ctx.effect { cleanups.incrementAndGet(); unloaded.complete(Unit) }
         File(dir, "kotlin.installed").writeText("ok")
         installed.complete(ctx)
     }
-    val app = probeApp(probe, link, peer)
+    val app = probeApp(probe, link, peer, id)
     try {
         app.start()
         withTimeout(150_000) {
@@ -90,8 +92,8 @@ internal suspend fun exchange(config: JsonObject, dir: File) {
                 delay(25)
             }
             val ctx = installed.await()
-            var remote = ctx.get(peer, ProbeClient::class.java)
-            while (remote == null) { delay(25); remote = ctx.get(peer, ProbeClient::class.java) }
+            var remote = ctx.get(service, ProbeClient::class.java)
+            while (remote == null) { delay(25); remote = ctx.get(service, ProbeClient::class.java) }
             if (role == Role.DAEMON) while (!File(dir, "turn").exists()) delay(25)
             val pattern = "visible-only-at-the-rutis-endpoints-kotlin/"
             val size = 17 shl 20

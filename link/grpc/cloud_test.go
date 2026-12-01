@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/arcships/rutis-network/link/grpc/wire"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis-network/link/tcp"
 	"github.com/golang-jwt/jwt/v5"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -331,7 +333,7 @@ func TestRouteDiscoveryAndPresence(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn := testConn(t, x.address, x.a)
-	route, err := c.resolve(t.Context(), conn)
+	route, _, err := c.resolve(t.Context(), conn)
 	if err != nil || route.Region != "west" {
 		t.Fatal(route, err)
 	}
@@ -449,7 +451,7 @@ func TestBearerPairTenantIsolation(t *testing.T) {
 	c := Client{config: cfg}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	a, err := c.resolve(ctx, cc)
+	a, _, err := c.resolve(ctx, cc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +469,7 @@ func TestBearerPairTenantIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Cloud.Target = "mobile"
-	r, err := c.resolve(ctx, cc)
+	r, _, err := c.resolve(ctx, cc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,21 +493,85 @@ func TestBearerPairTenantIsolation(t *testing.T) {
 	}
 }
 
+func TestRegistrationRefreshRequiresConfirmedGrant(t *testing.T) {
+	x := cloudFixture(t, time.Second)
+	cc, err := dial(Identity{CAFile: x.a.CAFile}, x.address, "cloud.test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cc.Close()
+	for _, tc := range []struct {
+		name, previous, token string
+		providerErr           error
+		ticks                 int
+		want                  codes.Code
+	}{
+		{"repeated outage", "external", "", errors.New("offline"), 2, codes.Unavailable},
+		{"directory denies previous token", "no-longer-valid", "", errors.New("offline"), 1, codes.Unauthenticated},
+		{"withdrawn by host", "external", "", nil, 1, codes.Unauthenticated},
+		{"malformed new token", "external", "invalid\nproof", nil, 1, codes.FailedPrecondition},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			var calls int
+			client := Client{config: ClientConfig{Address: x.address, Cloud: &CloudConfig{Pair: "jobs", Target: "worker"}},
+				acquire: func(context.Context, string) (string, error) { calls++; return tc.token, tc.providerErr }}
+			ticks := make(chan time.Time, tc.ticks)
+			for range tc.ticks {
+				ticks <- time.Now()
+			}
+			err := client.refreshRegistration(ctx, cc, &wire.Member{Tenant: "two", Id: "mobile"}, tc.previous, ticks)
+			if status.Code(err) != tc.want || calls != tc.ticks {
+				t.Fatalf("refresh returned %v after %d calls", err, calls)
+			}
+		})
+	}
+}
+
 func TestLiveBearerRevocation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("exercises the production registration refresh interval")
 	}
+	for _, test := range []struct {
+		name string
+		host bool
+	}{
+		{"file", false}, {"host with a missed refresh", true},
+	} {
+		t.Run(test.name, func(t *testing.T) { t.Parallel(); testLiveBearerRevocation(t, test.host) })
+	}
+}
+
+func testLiveBearerRevocation(t *testing.T, hostProvider bool) {
+	t.Helper()
 	x := cloudFixture(t, 4*time.Second)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
 	file := filepath.Join(t.TempDir(), "edge.token")
 	if err := os.WriteFile(file, []byte("external"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client := &Client{row: ctx, config: ClientConfig{Identity: Identity{CAFile: x.a.CAFile}, Address: x.address, ServerName: "cloud.test", Cloud: &CloudConfig{Pair: "jobs", Target: "worker", BearerFile: file}},
-		sessions: tcp.Sessions{Open: func(context.Context, tcp.Far) (tcp.Near, error) {
-			return tcp.Near{Receive: func(context.Context, []byte) error { return nil }, End: func(context.Context, tcp.CloseReason) error { return nil }}, nil
+	life := lifecycle.New()
+	mark := initialEvents(t, life)
+	client := &Client{life: life, row: ctx, config: ClientConfig{Identity: Identity{CAFile: x.a.CAFile}, Address: x.address, ServerName: "cloud.test", Cloud: &CloudConfig{Pair: "jobs", Target: "worker", BearerFile: file}},
+		sessions: tcp.Sessions{Open: func(_ context.Context, far tcp.Far) (tcp.Near, error) {
+			return tcp.Near{Receive: func(_ context.Context, b []byte) error { return far.Send(b) }, End: func(context.Context, tcp.CloseReason) error { return nil }}, nil
 		}}}
+	if hostProvider {
+		client.config.Cloud.BearerFile = ""
+		var calls atomic.Int32
+		client.acquire = func(context.Context, string) (string, error) {
+			switch calls.Add(1) {
+			case 1:
+				return "external", nil
+			case 2:
+				return "", errors.New("temporary provider outage")
+			default:
+				return "withdrawn-at-directory", nil
+			}
+		}
+	}
 	if err := client.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -530,6 +596,39 @@ func TestLiveBearerRevocation(t *testing.T) {
 		t.Fatal(h, err)
 	}
 	waitClientStatus(t, client, func(s ClientStatus) bool { return s.Phase == "admitted" })
+	if hostProvider {
+		if err := client.UpdateRegistration(nil, 42); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			state, err := x.directory.Inspect(ctx, &wire.InspectRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			confirmed := false
+			for _, h := range state.Hosts {
+				if h.Member.Id == "mobile" && h.Registration.Load == 42 {
+					confirmed = true
+					break
+				}
+			}
+			if confirmed {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("missed refresh never revalidated", ctx.Err())
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		if err := leg.Send(&wire.Frame{Payload: []byte("still-online")}); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := leg.Recv()
+		if err != nil || string(reply.GetPayload()) != "still-online" {
+			t.Fatal("original stream", err)
+		}
+	}
 	if err := os.WriteFile(file, []byte("unknown"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -539,6 +638,9 @@ func TestLiveBearerRevocation(t *testing.T) {
 	s := waitClientStatus(t, client, func(s ClientStatus) bool { return s.Phase == "retrying" })
 	if s.LastError != codes.Unauthenticated.String() || time.Until(s.RetryAt) < 25*time.Second {
 		t.Fatalf("unexpected denial backoff: %+v", s)
+	}
+	if ended := waitForEnd(t, life, mark); ended.Reason != "rejected" {
+		t.Fatal(ended)
 	}
 }
 

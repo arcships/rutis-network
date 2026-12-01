@@ -128,8 +128,12 @@ test('stopping a pending pairing ignores late replies; denial fails before sessi
   await link.stop()
 })
 
-test('partial dates and invalid calendar days cannot extend online authorization', async () => {
-  for (const onlineUntil of ['2099', '2099-02-31T12:00:00Z']) {
+test('invalid and expired online deadlines fail before the session opens', async () => {
+  for (const [onlineUntil, reason] of [
+    ['2099', 'invalid-grant'],
+    ['2099-02-31T12:00:00Z', 'invalid-grant'],
+    ['2000-01-01T00:00:00Z', 'online-expired'],
+  ]) {
     const link = createWebRtcLink({
       config: { pairId: 'one', reconnect: false },
       sessions: {
@@ -148,9 +152,15 @@ test('partial dates and invalid calendar days cannot extend online authorization
         receive() {},
       },
     })
+    const before = await link.lifecycle.waitEvents()
     await link.start()
     while (link.status().phase !== 'failed') await link.waitForChange(link.status().cursor)
-    assert.equal(link.status().lastError, 'invalid-grant')
+    assert.equal(link.status().lastError, reason)
+    const history = await link.lifecycle.waitEvents(before.cursor)
+    assert.deepEqual(
+      history.events.filter((e) => e.stage === 'ended').map((e) => e.reason),
+      [reason],
+    )
     await link.stop()
   }
 })
@@ -168,9 +178,9 @@ test('expired online authorization fences a resumed channel before mount', async
       16384,
       () => {},
     ),
-    /pairing-denied/,
+    /online-expired/,
   )
-  assert.equal(life.signal.reason.message, 'pairing-denied')
+  assert.equal(life.signal.reason.message, 'online-expired')
 })
 
 test('an oversized send closes the wire before emitting a record', async () => {

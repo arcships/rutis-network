@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"github.com/arcships/rutis-network/link/lifecycle"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis-network/link/tcp"
 	"github.com/arcships/rutis/go/rutis"
 )
@@ -88,6 +88,15 @@ func (c *control) WaitForChange(ctx context.Context, cursor string) (snapshot, e
 		return snapshot{}, c.row.Err()
 	}
 }
+func retryable(reason string) bool {
+	switch reason {
+	case errProtocol.Error(), errDenied.Error(), lifecycle.ErrExpired.Error(), lifecycle.ErrRevoked.Error():
+		return false
+	default:
+		return true
+	}
+}
+
 func (c *control) run(ctx context.Context, opts settings) {
 	if c.lastPair != opts.PairID {
 		c.lastPair = opts.PairID
@@ -112,7 +121,7 @@ func (c *control) run(ctx context.Context, opts settings) {
 			}
 		}
 		if errors.Is(context.Cause(a), lifecycle.ErrRevoked) {
-			err = errDenied
+			err = lifecycle.ErrRevoked
 		}
 		if errors.Is(err, errDenied) {
 			a.Finish(errDenied.Error())
@@ -123,7 +132,7 @@ func (c *control) run(ctx context.Context, opts settings) {
 			return
 		}
 		code := "connection-failed"
-		for _, e := range []error{errClosed, errProtocol, errGrant, errDenied, errTurn, errSignal} {
+		for _, e := range []error{errClosed, errProtocol, errGrant, errDenied, errTurn, errSignal, lifecycle.ErrRevoked, lifecycle.ErrExpired} {
 			if errors.Is(err, e) {
 				code = e.Error()
 				break
@@ -134,7 +143,7 @@ func (c *control) run(ctx context.Context, opts settings) {
 			s.LastError = code
 			s.Route = "unknown"
 			s.Phase = "failed"
-			retry = s.Reconnect && code != errProtocol.Error() && code != errDenied.Error()
+			retry = s.Reconnect && retryable(code)
 			if retry {
 				s.Phase = "retrying"
 				s.RetryCount++
@@ -245,7 +254,7 @@ func (c *control) Configure(patch map[string]any) error {
 		c.join()
 		c.update(func(s *snapshot) { s.Phase = "failed"; s.Route = "unknown"; s.RetryAt = "" })
 	}
-	if phase == "failed" && next.Reconnect && last != errDenied.Error() && last != errProtocol.Error() {
+	if phase == "failed" && next.Reconnect && retryable(last) {
 		c.join()
 		c.launch(next)
 	}

@@ -37,7 +37,7 @@ export function attachChannel(dc: RTCDataChannel, lifetime: AbortController, onl
   const { signal } = lifetime
   const fail = (code: string) => lifetime.abort(new Error(code))
   function checkGrant() {
-    if (Date.now() >= onlineUntil) fail('pairing-denied')
+    if (Date.now() >= onlineUntil) fail('online-expired')
     signal.throwIfAborted()
   }
   dc.binaryType = 'arraybuffer'

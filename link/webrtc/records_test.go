@@ -7,16 +7,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis-network/link/tcp"
 )
 
 func TestExpiredOnlineGrant(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	w := &wire{ctx: ctx, cancel: cancel, onlineUntil: time.Now().Add(-time.Second)}
-	if w.take([]byte{1, 0, 0, 0, 0}) || !errors.Is(context.Cause(ctx), errDenied) {
+	if w.take([]byte{1, 0, 0, 0, 0}) || !errors.Is(context.Cause(ctx), lifecycle.ErrExpired) {
 		t.Fatal("expired online grant accepted")
 	}
-	if err := w.serve(t.Context(), tcp.Sessions{}, recordLimit, func() { t.Error("mounted expired grant") }); !errors.Is(err, errDenied) {
+	if err := w.serve(t.Context(), tcp.Sessions{}, recordLimit, func() { t.Error("mounted expired grant") }); !errors.Is(err, lifecycle.ErrExpired) {
 		t.Fatal(err)
 	}
 }

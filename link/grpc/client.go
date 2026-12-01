@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"github.com/arcships/rutis-network/link/lifecycle"
 	"os"
 	"slices"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arcships/rutis-network/link/grpc/wire"
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis-network/link/tcp"
 	"github.com/arcships/rutis/go/rutis"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -78,15 +78,24 @@ type ClientConfig struct {
 	ServerName string       `json:"serverName"`
 }
 
+// These options have non-null types in the outer schema. Rutis also checks
+// the null type inside a branch, including on hosts that ignore boolean schemas.
+var absentOption = map[string]any{"type": "null"}
+
 var ClientPlugin = rutis.Define(rutis.Plugin[ClientConfig]{
 	Name: "link-grpc", Inject: []string{"rutis/sessions"},
 	Schema: map[string]any{
 		"type": "object", "additionalProperties": false,
 		"required": []string{"address"},
+		"anyOf": []map[string]any{
+			{"properties": map[string]any{"credentialService": absentOption}},
+			{"properties": map[string]any{"certFile": absentOption, "keyFile": absentOption,
+				"cloud": map[string]any{"properties": map[string]any{"bearerFile": absentOption}}}},
+		},
 		"oneOf": []map[string]any{
-			{"required": []string{"plaintext"}, "properties": map[string]any{"plaintext": map[string]any{"const": true}, "cloud": false, "credentialService": false, "tlsService": false, "caFile": false, "certFile": false, "keyFile": false, "serverName": false}},
-			{"required": []string{"tlsService"}, "properties": map[string]any{"plaintext": map[string]any{"const": false}, "caFile": false, "certFile": false, "keyFile": false}},
-			{"required": []string{"caFile"}, "properties": map[string]any{"plaintext": map[string]any{"const": false}}, "anyOf": []map[string]any{
+			{"required": []string{"plaintext"}, "properties": map[string]any{"plaintext": map[string]any{"const": true}, "cloud": absentOption, "credentialService": absentOption, "tlsService": absentOption, "caFile": absentOption, "certFile": absentOption, "keyFile": absentOption, "serverName": absentOption}},
+			{"required": []string{"tlsService"}, "properties": map[string]any{"plaintext": map[string]any{"const": false}, "caFile": absentOption, "certFile": absentOption, "keyFile": absentOption}},
+			{"required": []string{"caFile"}, "properties": map[string]any{"tlsService": absentOption, "plaintext": map[string]any{"const": false}}, "anyOf": []map[string]any{
 				{"required": []string{"certFile", "keyFile"}}, {"required": []string{"credentialService"}},
 				{"required": []string{"cloud"}, "properties": map[string]any{"cloud": map[string]any{"required": []string{"bearerFile"}}}},
 			}},
@@ -380,9 +389,20 @@ func (c *Client) connect(parent context.Context, conn *grpc.ClientConn) (result 
 		return status.Error(codes.PermissionDenied, "grant revoked")
 	}
 	parent = a
+	admitted := false
 	defer func() {
-		switch status.Code(result) {
-		case codes.PermissionDenied, codes.Unauthenticated:
+		switch {
+		case result == errBearerUnavailable:
+			a.Finish("provider-unavailable")
+		case result == errInvalidBearer:
+			a.Finish("invalid-credentials")
+		case result == errBearerWithdrawn:
+			a.Finish("revoked")
+		case status.Code(result) == codes.PermissionDenied || status.Code(result) == codes.Unauthenticated:
+			if admitted {
+				a.Finish("rejected")
+				return
+			}
 			a.Finish("admission-denied")
 		default:
 			a.Complete(result)
@@ -406,18 +426,20 @@ func (c *Client) connect(parent context.Context, conn *grpc.ClientConn) (result 
 	open := wire.NewLinkClient(conn).Tunnel
 	state := ClientStatus{}
 	var member *wire.Member
+	var directoryBearer string
 	if cfg := c.config.Cloud; cfg != nil {
-		route, err := c.resolve(parent, conn)
+		route, bearer, err := c.resolve(parent, conn)
 		if err != nil {
 			return err
 		}
-		member = route.Member
+		member, directoryBearer = route.Member, bearer
 		if !label(member.GetTenant()) || !label(member.GetId()) || !validAddress(route.Address) || !label(route.ServerName) || !label(route.Region) || len(route.Ticket) != 64 || route.Generation == 0 {
 			return status.Error(codes.FailedPrecondition, "invalid route")
 		}
 		c.previousGeneration = route.Generation
 		regional, err := c.dialTLS(parent, route.Address, route.ServerName)
 		if err != nil {
+			a.Finish("invalid-credentials")
 			return status.Error(codes.FailedPrecondition, "invalid regional credentials")
 		}
 		defer regional.Close()
@@ -450,21 +472,28 @@ func (c *Client) connect(parent context.Context, conn *grpc.ClientConn) (result 
 	if !timer.Stop() {
 		return context.DeadlineExceeded
 	}
+	admitted = true
+	var refreshDone chan error
 	if c.config.Cloud != nil {
-		ended := make(chan struct{})
+		refreshDone = make(chan error, 1)
 		go func() {
-			defer close(ended)
-			if err := c.refreshRegistration(ctx, conn, member); err != nil {
-				cancel(err)
+			ticker := time.NewTicker(registrationInterval)
+			defer ticker.Stop()
+			refreshErr := c.refreshRegistration(ctx, conn, member, directoryBearer, ticker.C)
+			if refreshErr != nil {
+				cancel(refreshErr)
 			}
+			refreshDone <- refreshErr
 		}()
-		defer func() { cancel(nil); <-ended }()
 	}
 	state.Phase = "admitted"
 	c.set(state)
 	err = serveSession(ctx, c.row, stream, c.sessions, cancel)
-	if cause := context.Cause(ctx); status.Code(cause) == codes.PermissionDenied || status.Code(cause) == codes.Unauthenticated {
-		return cause
+	if refreshDone != nil {
+		cancel(nil)
+		if refreshErr := <-refreshDone; refreshErr != nil && errors.Is(context.Cause(ctx), refreshErr) {
+			return refreshErr
+		}
 	}
 	return err
 }

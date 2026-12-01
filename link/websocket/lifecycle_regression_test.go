@@ -23,6 +23,7 @@ type socketRow struct {
 	mark  lifecycle.Batch
 	opens atomic.Int32
 	near  chan tcp.CloseReason
+	far   chan tcp.Far
 	conn  *websocket.Conn
 	addr  string
 	d     websocket.Dialer
@@ -30,7 +31,7 @@ type socketRow struct {
 
 func startSocketRow(t *testing.T, id string) *socketRow {
 	t.Helper()
-	a := &socketRow{r: lifecycle.New(), near: make(chan tcp.CloseReason, 2)}
+	a := &socketRow{r: lifecycle.New(), near: make(chan tcp.CloseReason, 2), far: make(chan tcp.Far, 1)}
 	a.mark = initialEvents(t, a.r)
 	l := &listener{life: a.r, path: "/", ctx: t.Context(), row: t.Context(), pingInterval: time.Second, provider: &bearerIssuer{Redeem: func(_ context.Context, _, proof string) (decision, error) {
 		if proof != id {
@@ -39,6 +40,7 @@ func startSocketRow(t *testing.T, id string) *socketRow {
 		return decision{Grant: id}, nil
 	}}, sessions: tcp.Sessions{Open: func(_ context.Context, f tcp.Far) (tcp.Near, error) {
 		a.opens.Add(1)
+		a.far <- f
 		return tcp.Near{Receive: func(_ context.Context, p []byte) error { return f.Send(p) }, End: func(_ context.Context, e tcp.CloseReason) error { a.near <- e; return nil }}, nil
 	}}}
 	srv := httptest.NewTLSServer(l)
@@ -130,6 +132,29 @@ func TestWebSocketEndReasonAndSiblingIsolation(t *testing.T) {
 
 			if e.Reason != tc.want {
 				t.Errorf("lifecycle reason=%s want %s", e.Reason, tc.want)
+			}
+		})
+	}
+}
+
+func TestHostClosePreservesReasonOnBothEnds(t *testing.T) {
+	for _, tc := range []struct {
+		kind string
+		code int
+		want string
+	}{{"replaced", 4002, "replaced"}, {"rejected", 4003, "rejected"}, {"done", 1000, "closed"}} {
+		t.Run(tc.kind, func(t *testing.T) {
+			row := startSocketRow(t, "A")
+			far := <-row.far
+			far.Close(tcp.CloseReason{Kind: tc.kind})
+			far.Close(tcp.CloseReason{Kind: "done"})
+			_, _, err := row.conn.ReadMessage()
+			if !websocket.IsCloseError(err, tc.code) {
+				t.Fatalf("wire close: %v, want %d", err, tc.code)
+			}
+			event := waitForEnd(t, row.r, row.mark)
+			if event.Reason != tc.want || len(row.near) != 0 {
+				t.Fatalf("local close: %+v, Near.End calls: %d", event, len(row.near))
 			}
 		})
 	}
