@@ -11,7 +11,7 @@ test "$(git -C "$RUTIS_SDK" rev-parse HEAD)" = "$RCP_SDK_SHA" &&
     echo "RUTIS_SDK must be a clean checkout of $RCP_SDK_SHA" >&2
     exit 1
 }
-export RUTIS_SDK RCP_REQUIRE_APP_PAIR=1
+export RUTIS_SDK
 repo=$(pwd -P)
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
@@ -32,10 +32,10 @@ export RUTIS_HOST
 echo "rutis SDK $RCP_SDK_SHA; rutis-network $(git rev-parse HEAD)"
 kotlin="$repo/link/rcp/kotlin"
 # Android KSP and JVM KSP generate their own adapters from the same probe.
-"$kotlin/gradlew" -PrutisSdk="$RUTIS_SDK" -PrcpCandidate=true -p "$kotlin" -Pandroid=true :android-host:assembleDebugAndroidTest :host:test
-RCP_HOST_KOTLIN_CLASSPATH=$("$kotlin/gradlew" -q -PrutisSdk="$RUTIS_SDK" -PrcpCandidate=true -p "$kotlin" :host:interopClasspath)
+"$kotlin/gradlew" -PrutisSdk="$RUTIS_SDK" -p "$kotlin" -Pandroid=true :android-host:assembleDebugAndroidTest :host:test
+RCP_HOST_KOTLIN_CLASSPATH=$("$kotlin/gradlew" -q -PrutisSdk="$RUTIS_SDK" -p "$kotlin" :host:interopClasspath)
 export RCP_HOST_KOTLIN_CLASSPATH
-sdk_dir=$("$kotlin/gradlew" -q -PrutisSdk="$RUTIS_SDK" -PrcpCandidate=true -p "$kotlin" :host:interopSdkDir)
+sdk_dir=$("$kotlin/gradlew" -q -PrutisSdk="$RUTIS_SDK" -p "$kotlin" :host:interopSdkDir)
 test "$(cd "$sdk_dir" && pwd -P)" = "$RUTIS_SDK/kotlin/rutis"
 echo "Gradle SDK: $sdk_dir at $(git -C "$sdk_dir" rev-parse HEAD)"
 swift package --package-path "$RCP_SWIFT_HOST" show-dependencies --format json > "$build/swift-deps.json"

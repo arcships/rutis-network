@@ -267,21 +267,6 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 		_, err := os.Stat(filepath.Join(home, name))
 		return err == nil
 	}
-	if pair[1] != "go" {
-		wait(func() bool { return marked(dir, "kotlin.connected") && marked(dir, "swift.connected") })
-		deadline := time.Now().Add(10 * time.Second)
-		wait(func() bool {
-			return marked(dir, "kotlin.installed") || marked(dir, "swift.installed") || time.Now().After(deadline)
-		})
-		if !marked(dir, "kotlin.installed") && !marked(dir, "swift.installed") {
-			stopMobile()
-			const reason = "both RutisApps connected, neither installed its plugin: rutis 0.25 apps offer services and both wait for an events offer (arcships/rutis#1468)"
-			if os.Getenv("RCP_REQUIRE_APP_PAIR") == "1" {
-				t.Fatal(reason)
-			}
-			t.Skip(reason)
-		}
-	}
 	if goHost == nil {
 		wait(func() bool { return marked(dir, pair[0]+".done") })
 		mark(dir, "turn")

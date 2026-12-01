@@ -12,13 +12,12 @@ let package = Package(
     dependencies: [
         .package(name: "RCPTransport", path: "../swift"),
         candidate ? .package(name: "rutis", path: "../candidate-sdk")
-                  : .package(url: "https://github.com/arcships/rutis.git", exact: "0.25.0"),
+                  : .package(url: "https://github.com/arcships/rutis.git", exact: "0.25.1"),
     ],
     targets: [
         .target(name: "RutisRCPHost", dependencies: [
             .product(name: "RutisRCP", package: "RCPTransport"),
             .product(name: "Rutis", package: "rutis"),
         ]),
-        .testTarget(name: "RutisRCPHostTests", dependencies: ["RutisRCPHost"],
-                    swiftSettings: candidate ? [.define("RCP_CANDIDATE")] : []),
+        .testTarget(name: "RutisRCPHostTests", dependencies: ["RutisRCPHost"]),
     ])

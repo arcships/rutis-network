@@ -56,7 +56,7 @@ Kotlin 为每台设备启动一个协程，调用 `runRcp(provider = { freshGran
 
 ### 使用 rutis 0.25 挂载服务
 
-iOS 17+ / macOS 14+ 以本地 Swift 包引入 [RutisRCPHost](swift-host)，导入 `Rutis`、`RutisRCP` 和 `RutisRCPHost`。Android API 29+ 使用 Gradle 的 `:android-host` 模块（桌面 JVM 用 `:host`）、JDK 17 及 [rutis v0.25.0](https://github.com/arcships/rutis/tree/v0.25.0) 源码。从 Kotlin 项目构建时，将 `RUTIS_SDK` 设为该检出目录。两个适配器都会将协商出的明文消息上限交给 SDK。
+iOS 17+ / macOS 14+ 以本地 Swift 包引入 [RutisRCPHost](swift-host)，导入 `Rutis`、`RutisRCP` 和 `RutisRCPHost`。Android API 29+ 使用 Gradle 的 `:android-host` 模块（桌面 JVM 用 `:host`）、JDK 17 及 [rutis v0.25.1](https://github.com/arcships/rutis/tree/v0.25.1) 源码。从 Kotlin 项目构建时，将 `RUTIS_SDK` 设为该检出目录。两个适配器都会将协商出的明文消息上限交给 SDK。
 
 ```swift
 let link = RCPHostLink(row: row) { try await freshGrant() }
@@ -78,14 +78,14 @@ SDK 调度重连；适配器逐次获取凭据，验证对端 READY 后交付通
 
 在装有 Xcode、JDK 17、Node 和 Go 的 macOS 上运行 `make integration-rcp-host-matrix`。未指定 `RUTIS_SDK` 时会检出对应标签。Go↔Kotlin（JVM）和 Go↔Swift（macOS）各跑直连和本地中继。每端通过上限为 1 MiB 的通道发起 17 MiB 回显，校验完整返回值，在同一连接上查询远端执行次数，然后验证卸载。
 
-**0.25.0 已知缺陷。** Kotlin↔Swift 在直连和中继上都能进入已连接状态。0.25.0 的 `RutisApp` 声明接收 `services`，并等待对端声明 `events` 后才安装插件。两个移动应用相连时，双方的服务都未就绪。矩阵观察到两端已连接后，会将这两项 RPC 验收报告为跳过。运行 `RCP_REQUIRE_APP_PAIR=1 make integration-rcp-host-matrix` 可要求六项 RPC 全部成功。[Kotlin 安装条件](https://github.com/arcships/rutis/blob/v0.25.0/kotlin/rutis/rutis/src/shared/kotlin/arcships/rutis/internal/Runtime.kt#L476-L494) · [上游 #1468](https://github.com/arcships/rutis/issues/1468) · [Swift 安装条件](https://github.com/arcships/rutis/blob/v0.25.0/swift/rutis/Sources/Rutis/API/Runtime.swift#L663-L680)
+Kotlin 与 Swift 应用互调时，两端的 `RutisApp` 都要启用服务模式，Kotlin 传入 `servicesOnly = true`，Swift 传入 `servicesOnly: true`。连接 Go 宿主时使用默认支持事件的模式。宿主矩阵要求三种端点组合在直连和中继上均完成双向 RPC。
 
 ## 在桌面和模拟器验收候选 SDK
 
 在 macOS 上启动 Android 模拟器（API 29 或更高）和 iOS 模拟器（iOS 17 或更高）。使用 Xcode、JDK 17、Python 3、Go、Node 和 Android SDK 34，把 `adb` 放在 PATH。下面的命令从仓库根目录运行，SHA 填干净 SDK 检出的完整提交。Go 对照可用 `RUTIS_HOST` 指定已发布宿主，默认取自已有的 npm 锁文件。
 
 ```sh
-RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=2d5259e887cb0732f79754adb1de014e8f33245d \
+RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=83e1a9b4ac231f2098975759ab7760c61bb5f6bc \
 RCP_ANDROID_SERIAL=emulator-5554 RCP_IOS_UDID="$ios_udid" \
 make integration-rcp-candidate
 ```

@@ -66,7 +66,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: arcships/rutis
-          ref: be6dc10ff2fb5130158d471e5ae9ac1740136fab # v0.25.0
+          ref: 83e1a9b4ac231f2098975759ab7760c61bb5f6bc # v0.25.1
           path: .sdk/rutis
           persist-credentials: false
       - name: Build the RCP JVM and Android libraries
@@ -136,7 +136,7 @@ jobs:
             elif [[ ${GITHUB_REF_NAME%/*} == link/webrtc ]]; then
               notes+=" Browser projects can install the separate .tgz with npm install."
             elif [[ ${GITHUB_REF_NAME%/*} == link/rcp ]]; then
-              notes+=" The mobile archive includes the JVM JARs, Android AARs, Gradle sources and both local Swift packages. With rutis 0.25.0, Kotlin and Swift hosts connect to each other but cannot complete application RPCs (arcships/rutis#1468)."
+              notes+=" The mobile archive includes the JVM JARs, Android AARs, Gradle sources and both local Swift packages. The host adapters target rutis 0.25.1. For Kotlin-to-Swift RPC, enable servicesOnly on both RutisApp instances."
             elif [[ ${GITHUB_REF_NAME%/*} == link/grpc ]]; then
               notes+=" The bin/ directory contains the standalone grpc-cloud directory and relay executable."
             fi

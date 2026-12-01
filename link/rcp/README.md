@@ -56,7 +56,7 @@ From the repository root on macOS with JDK 17 and Xcode installed, run `make int
 
 ### Hosting services with rutis 0.25
 
-On iOS 17+ / macOS 14+, add [RutisRCPHost](swift-host) as a local Swift package and import `Rutis`, `RutisRCP`, and `RutisRCPHost`. On Android API 29+ use the `:android-host` Gradle module (`:host` on desktop JVM), JDK 17, and a checkout of [rutis v0.25.0](https://github.com/arcships/rutis/tree/v0.25.0). Set `RUTIS_SDK` to that checkout when building from the Kotlin project. Both adapters hand the negotiated plaintext message limit to the SDK.
+On iOS 17+ / macOS 14+, add [RutisRCPHost](swift-host) as a local Swift package and import `Rutis`, `RutisRCP`, and `RutisRCPHost`. On Android API 29+ use the `:android-host` Gradle module (`:host` on desktop JVM), JDK 17, and a checkout of [rutis v0.25.1](https://github.com/arcships/rutis/tree/v0.25.1). Set `RUTIS_SDK` to that checkout when building from the Kotlin project. Both adapters hand the negotiated plaintext message limit to the SDK.
 
 ```swift
 let link = RCPHostLink(row: row) { try await freshGrant() }
@@ -78,14 +78,14 @@ The SDK schedules connection attempts. The adapter fetches credentials per attem
 
 Run `make integration-rcp-host-matrix` on macOS with Xcode, JDK 17, Node and Go. It fetches the tagged Kotlin SDK when `RUTIS_SDK` is unset. With Go↔Kotlin (JVM) and Go↔Swift (macOS), each peer sends a 17 MiB echo over a 1 MiB channel, checks its full return value, and queries the remote call count on the same connection. Both direct and relay paths also check unload.
 
-**Known limitation in 0.25.0.** For Kotlin↔Swift, both SDKs reach the connected state over both paths. A 0.25.0 `RutisApp` offers `services` and waits for its peer to offer `events` before installing plugins. Between two apps this leaves both services unavailable. The matrix reports these two RPC cases as skipped after observing both connections. Run `RCP_REQUIRE_APP_PAIR=1 make integration-rcp-host-matrix` to require all six RPC cases to pass. [Kotlin install condition](https://github.com/arcships/rutis/blob/v0.25.0/kotlin/rutis/rutis/src/shared/kotlin/arcships/rutis/internal/Runtime.kt#L476-L494) · [Upstream #1468](https://github.com/arcships/rutis/issues/1468) · [Swift install condition](https://github.com/arcships/rutis/blob/v0.25.0/swift/rutis/Sources/Rutis/API/Runtime.swift#L663-L680)
+For Kotlin↔Swift application RPC, set `servicesOnly = true` (Kotlin) or `servicesOnly: true` (Swift) on both `RutisApp` instances. Use the default event-enabled mode with the Go host. The host matrix requires all three language pairs to complete bidirectional RPC over direct and relay connections.
 
 ## Test an SDK candidate on desktop and simulators
 
 On macOS, boot an Android emulator (API 29 or newer) and an iOS simulator (iOS 17 or newer). Use Xcode, JDK 17, Python 3, Go, Node, and Android SDK 34 with `adb` on PATH. From the repository root, run the command below with the exact commit of the clean SDK checkout. `RUTIS_HOST` may point to a published host binary for the Go controls; the default comes from the existing npm lockfile.
 
 ```sh
-RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=2d5259e887cb0732f79754adb1de014e8f33245d \
+RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=83e1a9b4ac231f2098975759ab7760c61bb5f6bc \
 RCP_ANDROID_SERIAL=emulator-5554 RCP_IOS_UDID="$ios_udid" \
 make integration-rcp-candidate
 ```

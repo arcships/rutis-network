@@ -48,11 +48,7 @@ final class InteropTests: XCTestCase {
             context.yield(ctx)
             try Data("ok".utf8).write(to: dir.appendingPathComponent("swift.installed"))
         })
-#if RCP_CANDIDATE
         let app = try RutisApp(plugins: [plugin], link: link, id: id, servicesOnly: f.peer != "go")
-#else
-        let app = try RutisApp(plugins: [plugin], link: link, id: id)
-#endif
         try await app.start()
         do {
             for await state in app.states { if case .connected = state { break } }

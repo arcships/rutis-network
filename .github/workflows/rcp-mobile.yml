@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: arcships/rutis
-          ref: be6dc10ff2fb5130158d471e5ae9ac1740136fab
+          ref: 83e1a9b4ac231f2098975759ab7760c61bb5f6bc
           path: .sdk/rutis
       - name: Compile Android library, host adapter and on-device vector test
         working-directory: link/rcp/kotlin
