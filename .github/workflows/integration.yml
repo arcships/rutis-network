@@ -83,7 +83,7 @@ jobs:
           if [[ "$TRANSPORT" == webrtc ]]; then browsers+=(firefox); fi
           # Provision OS packages when the runner allows it. Unprivileged
           # runners supply their own system libraries and install browsers as the runner user.
-          if [[ $(id -u) == 0 ]] || sudo -n true 2>/dev/null; then
+          if [[ "$RUNNER_OS" == Linux ]] && { [[ $(id -u) == 0 ]] || sudo -n true 2>/dev/null; }; then
             node_modules/.bin/playwright install-deps "${browsers[@]}"
           fi
           node_modules/.bin/playwright install "${browsers[@]}"

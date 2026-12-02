@@ -6,12 +6,16 @@ Attach an already-admitted browser MessagePort to a rutis session provider. Ever
 import { attachMessagePort } from '@arcships/rutis-link-messageport'
 
 const link = attachMessagePort(port, endpoint.sessions)
-// An embedding host can dispose the old port on the next iframe navigation.
-iframe.addEventListener('load', () => void link.close(), { once: true })
 await link.ready
 ```
 
 The caller supplies `sessions.open(far)`, for example from the existing `createPageEndpoint(id)`. The transport package has zero runtime dependencies. Transfer the port only after checking the destination. For iframe transfers use the expected target origin, and check the sender window and origin before mounting the received port. Call `link.close()` on navigation or teardown, including on platforms where the peer disappearing produces no close event.
+
+For an iframe, register the next navigation as soon as the host attaches the current document's port, before awaiting `link.ready`.
+
+```js
+iframe.addEventListener('load', () => void link.close(), { once: true })
+```
 
 ## Port messages
 

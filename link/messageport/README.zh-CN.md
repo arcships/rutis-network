@@ -6,12 +6,16 @@
 import { attachMessagePort } from '@arcships/rutis-link-messageport'
 
 const link = attachMessagePort(port, endpoint.sessions)
-// 嵌入页面的宿主在 iframe 下次导航时释放旧端口。
-iframe.addEventListener('load', () => void link.close(), { once: true })
 await link.ready
 ```
 
 调用方传入 `sessions.open(far)`，例如现有 `createPageEndpoint(id)` 返回的 `sessions`。传输包没有运行时依赖。宿主验证目标后交付端口。向 iframe 交付时指定目标 origin，接收端核对发送窗口和 origin 后再挂接。页面导航或销毁时调用 `link.close()`，这也适用于对端消失时没有关闭事件的平台。
+
+对于 iframe，宿主挂接当前文档的端口后，应在等待 `link.ready` 前监听下一次导航。
+
+```js
+iframe.addEventListener('load', () => void link.close(), { once: true })
+```
 
 ## 端口消息
 
