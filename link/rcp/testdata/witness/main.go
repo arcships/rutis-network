@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis-network/link/rcp"
 	"github.com/arcships/rutis/go/rutis"
 )
@@ -91,8 +92,17 @@ func (i *issuer) Acquire(linkID string) (rcp.Credentials, error) {
 	if err != nil {
 		return c, err
 	}
-	err = json.Unmarshal(b, &c)
-	return c, err
+	if err = json.Unmarshal(b, &c); err != nil {
+		return c, err
+	}
+	denied, err := os.ReadFile(i.config.Path + ".revoked")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return c, err
+	}
+	if len(denied) != 0 && string(denied) == c.GrantID {
+		return rcp.Credentials{}, errors.New("withdrawn grant")
+	}
+	return c, nil
 }
 
 var localIssuer = rutis.Define(rutis.Plugin[issuerConfig]{Name: "rcp-test-issuer", Apply: func(row *rutis.Ctx, c issuerConfig) error {
@@ -100,6 +110,34 @@ var localIssuer = rutis.Define(rutis.Plugin[issuerConfig]{Name: "rcp-test-issuer
 	return nil
 }})
 
+// Only the fixture manager can address the isolated lifecycle control.
+type monitor struct {
+	WaitEvents func(context.Context, lifecycle.Cursor) (lifecycle.Batch, error)
+	Revoke     func(context.Context, string, string, uint64) (uint64, error)
+}
+
+func (m *monitor) Snapshot(ctx context.Context, after lifecycle.Cursor) (lifecycle.Batch, error) {
+	return m.WaitEvents(ctx, after)
+}
+
+func (m *monitor) Withdraw(ctx context.Context, grant string) (lifecycle.Cursor, error) {
+	b, err := m.WaitEvents(ctx, lifecycle.Cursor{})
+	if err != nil {
+		return lifecycle.Cursor{}, err
+	}
+	_, err = m.Revoke(ctx, b.Cursor.Instance, grant, b.Revision)
+	return b.Cursor, err
+}
+
+var manager = rutis.Define(rutis.Plugin[config]{Name: "rcp-test-manager", Apply: func(row *rutis.Ctx, c config) error {
+	var m monitor
+	if err := row.Use("device-life", &m); err != nil {
+		return err
+	}
+	row.Provide("record", &m)
+	return nil
+}})
+
 func main() {
-	rutis.Serve(caller, localIssuer, rutis.Define(rutis.Plugin[config]{Name: "rcp-witness", Apply: func(row *rutis.Ctx, c config) error { row.Provide(c.Service, &witness{id: c.Service}); return nil }}))
+	rutis.Serve(caller, localIssuer, manager, rutis.Define(rutis.Plugin[config]{Name: "rcp-witness", Apply: func(row *rutis.Ctx, c config) error { row.Provide(c.Service, &witness{id: c.Service}); return nil }}))
 }

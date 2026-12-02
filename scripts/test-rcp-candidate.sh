@@ -61,3 +61,4 @@ set -- "$build"/derived/Build/Products/*.xctestrun
 test "$#" = 1 && test -f "$1"
 export RCP_XCTESTRUN="$1" RCP_SIMULATOR_PEER="$repo/scripts/rcp-simulator-peer.py"
 matrix
+sh scripts/in-go-module.sh link/rcp go test -mod=readonly -race -count=1 -v -run '^TestMobileHostRevokeKeepsSiblingOnline$' .

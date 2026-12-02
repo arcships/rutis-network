@@ -56,7 +56,7 @@ From the repository root on macOS with JDK 17 and Xcode installed, run `make int
 
 ### Hosting services with rutis 0.25
 
-On iOS 17+ / macOS 14+, add [RutisRCPHost](swift-host) as a local Swift package and import `Rutis`, `RutisRCP`, and `RutisRCPHost`. On Android API 29+ use the `:android-host` Gradle module (`:host` on desktop JVM), JDK 17, and a checkout of [rutis v0.25.1](https://github.com/arcships/rutis/tree/v0.25.1). Set `RUTIS_SDK` to that checkout when building from the Kotlin project. Both adapters hand the negotiated plaintext message limit to the SDK.
+On iOS 17+ / macOS 14+, add [RutisRCPHost](swift-host) as a local Swift package and import `Rutis`, `RutisRCP`, and `RutisRCPHost`. On Android API 29+ use the `:android-host` Gradle module (`:host` on desktop JVM), JDK 17, and a checkout of [rutis v0.25.2](https://github.com/arcships/rutis/tree/v0.25.2). Set `RUTIS_SDK` to that checkout when building from the Kotlin project. Both adapters hand the negotiated plaintext message limit to the SDK.
 
 ```swift
 let link = RCPHostLink(row: row) { try await freshGrant() }
@@ -85,12 +85,12 @@ For Kotlin↔Swift application RPC, set `servicesOnly = true` (Kotlin) or `servi
 On macOS, boot an Android emulator (API 29 or newer) and an iOS simulator (iOS 17 or newer). Use Xcode, JDK 17, Python 3, Go, Node, and Android SDK 34 with `adb` on PATH. From the repository root, run the command below with the exact commit of the clean SDK checkout. `RUTIS_HOST` may point to a published host binary for the Go controls; the default comes from the existing npm lockfile.
 
 ```sh
-RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=83e1a9b4ac231f2098975759ab7760c61bb5f6bc \
+RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=9ea3074d784fa3e5723ddd6c08db3bbb44d411ff \
 RCP_ANDROID_SERIAL=emulator-5554 RCP_IOS_UDID="$ios_udid" \
 make integration-rcp-candidate
 ```
 
-Set `ios_udid` from `xcrun simctl list devices booted` and choose the serial from `adb devices`. Gradle and SwiftPM resolve the same checkout. The command runs six desktop cases, builds and installs the instrumentation APK and builds the simulator XCTest, then runs the same six cases on those devices. App pairs select `servicesOnly` on both ends. The Go controls use the default event-host mode. Inspect the per-peer connected, installed and RPC-complete markers on a failure. [Simulator failures](https://github.com/arcships/rutis-network/issues/77)
+Set `ios_udid` from `xcrun simctl list devices booted` and choose the serial from `adb devices`. Gradle and SwiftPM resolve the same checkout. The command runs six desktop cases, builds and installs the instrumentation APK and builds the simulator XCTest, then runs the same six cases on those devices. Both stages also exercise Kotlin and Swift over direct and relay (four lifecycle cases each). Each case revokes row A, tests its saved handle and checks that B keeps its original session in both directions. A new host process then reads the old cursor, presents the withdrawn binding and subsequently receives a replacement grant. Run `make integration-rcp-hosts` for the Go process-restart case. App pairs select `servicesOnly` on both ends. The Go controls use the default event-host mode. Inspect the per-peer connected, installed and RPC-complete markers on a failure. [Simulator failures](https://github.com/arcships/rutis-network/issues/77)
 
 ## Verify
 

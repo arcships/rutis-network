@@ -20,9 +20,9 @@ android {
 kotlin { jvmToolchain(17) }
 dependencies {
     api(project(":android"))
-    api("io.github.arcships:rutis:0.25.1")
+    api("io.github.arcships:rutis:0.25.2")
     implementation(libs.coroutines)
-    add("kspAndroidTest", "io.github.arcships:rutis-ksp:0.25.1")
+    add("kspAndroidTest", "io.github.arcships:rutis-ksp:0.25.2")
     androidTestImplementation("io.ktor:ktor-server-cio:3.3.2")
     androidTestImplementation("io.ktor:ktor-server-websockets:3.3.2")
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
