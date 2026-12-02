@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/arcships/rutis-network/link/lifecycle"
 )
 
 // Both sides install real services. Each initiates a 17 MiB echo and verifies the
@@ -189,9 +191,41 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 		}
 		return start(cmd)
 	}
+	var baseline lifecycle.Cursor
 	var mobilePeers []*proc
 	config := filepath.Join(dir, "rutis.json")
 	var goHost *exec.Cmd
+	snapshot := func(after lifecycle.Cursor) (lifecycle.Batch, error) {
+		arg, err := json.Marshal(after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.CommandContext(ctx, host, "call", "--config", config, "record.snapshot", string(arg)).CombinedOutput()
+		var batch lifecycle.Batch
+		if err != nil {
+			return batch, fmt.Errorf("record.snapshot: %w: %.500s", err, out)
+		}
+		err = json.Unmarshal(out, &batch)
+		return batch, err
+	}
+	checkAttachments := func(after lifecycle.Cursor, want int) lifecycle.Cursor {
+		t.Helper()
+		batch, err := snapshot(after)
+		if err != nil || batch.Gap || batch.Cursor.Instance != after.Instance || batch.Ended {
+			t.Fatalf("Go lifecycle history unavailable: %+v (%v)", batch, err)
+		}
+		count := 0
+		for _, event := range batch.Events {
+			if event.Stage == "attached" {
+				count++
+			}
+		}
+		if count != want {
+			t.Fatalf("Go attachments: got %d, want %d; events: %+v", count, want, batch.Events)
+		}
+		return batch.Cursor
+	}
+
 	// One addressable row per device, all on the same Go host.
 	type device struct {
 		home, id, service, driver string
@@ -226,8 +260,15 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 			if d.route.listen != "" {
 				link["listen"] = d.route.listen
 			}
+			linkRow := obj{"id": "link" + suffix, "name": "go:link-rcp", "config": link}
+			if restart != nil {
+				link["lifecycleService"] = "device-life"
+				isolate := obj{"device-life": "private"}
+				linkRow["isolate"] = isolate
+				rows = append(rows, obj{"id": "manager", "name": "go:rcp-test-manager", "isolate": isolate, "inject": []string{"device-life"}})
+			}
 			rows = append(rows,
-				obj{"id": "link" + suffix, "name": "go:link-rcp", "config": link},
+				linkRow,
 				obj{"id": "probe" + suffix, "name": "go:rcp-witness", "config": obj{"service": d.service}},
 				obj{"id": "caller" + suffix, "name": "go:rcp-test-caller", "inject": []string{d.id}, "config": obj{"service": d.id, "driver": d.driver}})
 		}
@@ -247,6 +288,17 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 				})
 			}
 			fixtures = append(fixtures, fixture(d.home, pair[0], d.id, "go", d.service, "dial", d.route.client))
+		}
+		if restart != nil {
+			// Observe this deployment before the restarted mobile app can dial.
+			wait(func() bool {
+				initial, err := snapshot(lifecycle.Cursor{})
+				if err != nil {
+					return false
+				}
+				baseline = initial.Cursor
+				return baseline.Instance != ""
+			})
 		}
 		if os.Getenv("RCP_SIMULATOR_PEER") != "" {
 			// One instrumentation/XCTest process holds both independent rows.
@@ -326,6 +378,7 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 				if err == nil || !strings.Contains(string(out), "no row provides "+d.driver) {
 					t.Fatalf("withdrawn grant mounted on Go: %s (%v)", out, err)
 				}
+				baseline = checkAttachments(baseline, 0)
 				mark(d.home, "reissue")
 			}
 			wait(func() bool { return marked(d.home, pair[0]+".done") })
@@ -342,7 +395,8 @@ func runHostPair(t *testing.T, cp, host, bin string, pair [2]string, path string
 				t.Fatalf("Go RPC %s: %v: %.500s", d.id, err, b)
 			}
 			if restart != nil {
-				t.Logf("%s replacement grant attachments=1; %s and Go completed bidirectional RPC", d.id, pair[0])
+				checkAttachments(baseline, 1)
+				t.Logf("%s and Go each observed zero withdrawn-grant attachments and one replacement-grant attachment; bidirectional RPC passed", pair[0])
 			}
 		}
 		if siblings {

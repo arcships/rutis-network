@@ -117,6 +117,16 @@ type monitor struct {
 }
 
 func (m *monitor) Snapshot(ctx context.Context, after lifecycle.Cursor) (lifecycle.Batch, error) {
+	// An empty cursor returns the current snapshot immediately. Avoid a long
+	// poll when the assertion asks for an interval with no new events.
+	current, err := m.WaitEvents(ctx, lifecycle.Cursor{})
+	if err != nil || current.Cursor.Instance != after.Instance {
+		return current, err
+	}
+	if current.Cursor == after {
+		current.Gap = false
+		return current, nil
+	}
 	return m.WaitEvents(ctx, after)
 }
 

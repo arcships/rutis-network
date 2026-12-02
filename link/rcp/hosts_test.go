@@ -98,6 +98,7 @@ func TestHosts(t *testing.T) {
 		if err := run.Start(); err != nil {
 			t.Fatal(err)
 		}
+		t.Logf("started host %s, PID %d", filepath.Base(filepath.Dir(path)), run.Process.Pid)
 		stop := sync.OnceFunc(func() {
 			run.Process.Signal(os.Interrupt)
 			waited := make(chan error, 1)
@@ -276,7 +277,7 @@ func TestHosts(t *testing.T) {
 	}
 	waitForRemoval(desktop, "alpha")
 	stopA()
-	stopDenied := start(a)
+	start(a)
 	deadline = time.Now().Add(12 * time.Second)
 	for {
 		data, err := os.ReadFile(logs[a])
@@ -301,12 +302,36 @@ func TestHosts(t *testing.T) {
 		t.Fatalf("unexpected restarted snapshot: %s (%v)", out, err)
 	}
 	waitForRemoval(desktop, "alpha")
-	stopDenied()
+	// A terminal credential refusal requires reloading the deployment row.
+	// Keep the host and issuer alive, and observe removal before restoring it.
+	manifest("alpha", issuerRow, manager)
+	deadline = time.Now().Add(12 * time.Second)
+	for {
+		out, err := call(a, "record.snapshot", "{}", 3*time.Second)
+		if err != nil && strings.Contains(string(out), "no row provides record ") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("old row still mounted: %.500s (%v)", out, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	client.GrantID = "replacement"
 	writeJSON(t, path, client)
-	start(a)
+	manifest("alpha", issuerRow, aRow, manager)
 	echo(a, "desk")
 	echo(desktop, "alpha")
+	reloaded, err := json.Marshal(current.Cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = call(a, "record.snapshot", string(reloaded), 5*time.Second)
+	var live lifecycle.Batch
+	if err != nil || json.Unmarshal(out, &live) != nil || !live.Gap || live.Cursor.Instance == "" ||
+		live.Cursor.Instance == current.Cursor.Instance || len(live.Active) != 1 ||
+		live.Active[0].Stage != "attached" || live.Active[0].Grant != client.GrantID || readyCount(a) != 1 {
+		t.Fatalf("replacement grant on reloaded row: %s (%v)", out, err)
+	}
 	echo(desktop, "beta")
 	// Shut the two-session host down while both peers can still acknowledge
 	// its teardown. Each live peer must withdraw the desk service afterwards.
