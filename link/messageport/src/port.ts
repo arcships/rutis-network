@@ -12,8 +12,20 @@ const limit = 16 << 20
 const ack = 'rutis-port/1:ack'
 const end = 'rutis-port/1:close'
 
+// The intrinsic getter accepts ArrayBuffers from another window and rejects
+// other structured-clone values, including SharedArrayBuffer and typed views.
+const bufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')!.get!
+function isMessageBuffer(value: unknown): value is ArrayBuffer {
+  try {
+    return bufferLength.call(value) <= limit
+  } catch {
+    return false
+  }
+}
+
 // The host transfers a fresh port to each admitted document or worker.
 export function attachMessagePort(port: MessagePort, sessions: PortSessions) {
+  const canceled = Promise.withResolvers<never>()
   let closed = false
   let receiving = false
   let pending: PromiseWithResolvers<void> | undefined
@@ -36,7 +48,9 @@ export function attachMessagePort(port: MessagePort, sessions: PortSessions) {
       }
     }
     port.close()
-    pending?.reject(Error('port closed'))
+    const error = Error('port closed')
+    canceled.reject(error)
+    pending?.reject(error)
     pending = undefined
     if (near && notifyNear) cleanup = Promise.resolve().then(() => near!.end({ kind: 'done' }))
     cleanup.catch(() => {})
@@ -57,7 +71,7 @@ export function attachMessagePort(port: MessagePort, sessions: PortSessions) {
       pending = undefined
       return
     }
-    if (!(value instanceof ArrayBuffer) || value.byteLength > limit || receiving) return onError()
+    if (receiving || !isMessageBuffer(value)) return onError()
     receiving = true
     try {
       await ready
@@ -71,7 +85,7 @@ export function attachMessagePort(port: MessagePort, sessions: PortSessions) {
     }
   }
 
-  const ready = Promise.resolve().then(async () => {
+  const opening = Promise.resolve().then(async () => {
     if (closed) return
     near = await sessions.open({
       async send(data) {
@@ -96,6 +110,9 @@ export function attachMessagePort(port: MessagePort, sessions: PortSessions) {
     })
     if (closed && notifySession) await near.end({ kind: 'done' })
   })
+  // Navigation can finish while the host is still opening the old session.
+  // The opening task retains ownership of any late near.end above.
+  const ready = Promise.race([opening, canceled.promise])
   ready.catch(onError)
   port.addEventListener('message', onMessage)
   port.addEventListener('messageerror', onError)
@@ -104,10 +121,9 @@ export function attachMessagePort(port: MessagePort, sessions: PortSessions) {
 
   return {
     ready,
-    async close() {
+    close() {
       finish(true, true)
-      await ready
-      await cleanup
+      return cleanup
     },
   }
 }

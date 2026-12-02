@@ -8,6 +8,21 @@ export function mount(id, port) {
     roundTrip: (peer, value) => endpoint.call(peer, 'echo', value),
     knows: (name) => endpoint.remoteServices().includes(name),
   })
-  const link = attachMessagePort(port, endpoint.sessions)
-  return { endpoint, link }
+  const counts = { received: 0, ended: 0 }
+  const link = attachMessagePort(port, {
+    open(far) {
+      const near = endpoint.sessions.open(far)
+      return {
+        receive(data) {
+          counts.received++
+          return near.receive(data)
+        },
+        end(reason) {
+          counts.ended++
+          return near.end(reason)
+        },
+      }
+    },
+  })
+  return { endpoint, link, counts }
 }

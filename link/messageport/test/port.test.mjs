@@ -120,3 +120,53 @@ test('oversize and concurrent sends reject pending writes and release ports', { 
     assert.equal(a.ends, 1)
   }
 })
+
+test(
+  'disposal cancels readiness and permits a new port while the old mount is pending',
+  { timeout: 5000 },
+  async () => {
+    const old = new MessageChannel()
+    const started = Promise.withResolvers()
+    const mount = Promise.withResolvers()
+    const ended = Promise.withResolvers()
+    let ends = 0
+    const link = attachMessagePort(old.port1, {
+      open() {
+        started.resolve()
+        return mount.promise
+      },
+    })
+    try {
+      await started.promise
+      const canceled = assert.rejects(link.ready, /port closed/)
+      await link.close()
+      await canceled
+      const fresh = new MessageChannel()
+      const received = []
+      const a = peer(fresh.port1)
+      const b = peer(fresh.port2, (bytes) => received.push(...bytes))
+      try {
+        await Promise.all([a.link.ready, b.link.ready])
+        await a.far.send(Uint8Array.of(19))
+        mount.resolve({
+          receive() {
+            assert.fail('delivery to a discarded session')
+          },
+          end() {
+            ends++
+            ended.resolve()
+          },
+        })
+        await ended.promise
+        await link.close()
+        await a.far.send(Uint8Array.of(20))
+        assert.deepEqual(received, [19, 20])
+        assert.equal(ends, 1)
+      } finally {
+        await Promise.all([a.link.close(), b.link.close()])
+      }
+    } finally {
+      old.port2.close()
+    }
+  },
+)

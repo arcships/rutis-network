@@ -51,8 +51,7 @@ test(
         if (!frame.isConnected) document.body.append(frame)
         await loaded
       }
-      async function connect(id, deliver) {
-        const { port1, port2 } = new MessageChannel()
+      async function connect(id, deliver, { port1, port2 } = new MessageChannel()) {
         const mounted = mount('host' + id, port1)
         deliver(port2)
         await mounted.link.ready
@@ -66,9 +65,19 @@ test(
       }
       const a = await connect('worker', (port) => worker.postMessage('worker', [port]))
       await loadFrame()
-      const b = await connect('frame', (port) =>
-        frame.contentWindow.postMessage('frame', location.origin, [port]),
-      )
+      const old = new MessageChannel()
+      // Hold an actual response at the port until after this document is replaced.
+      let delayed
+      old.port1.addEventListener('message', (event) => {
+        if (delayed && typeof event.data !== 'string') {
+          event.stopImmediatePropagation()
+          delayed.resolve(event.data)
+        }
+      })
+      const sendToFrame = (port) => frame.contentWindow.postMessage('frame', location.origin, [port])
+      const b = await connect('frame', sendToFrame, old)
+      const disposed = Promise.withResolvers()
+      frame.addEventListener('load', () => disposed.resolve(b.link.close()), { once: true })
       const check = (p, id) =>
         Promise.all([
           p.endpoint.call(id, 'echo', 'out'),
@@ -76,11 +85,22 @@ test(
         ])
       const first = await Promise.all([check(a, 'worker'), check(b, 'frame')])
       const stale = b.endpoint.captureCall()
-      await b.link.close()
-      await loadFrame()
-      const fresh = await connect('frame', (port) =>
-        frame.contentWindow.postMessage('frame', location.origin, [port]),
+      delayed = Promise.withResolvers()
+      const inFlight = stale('frame', 'echo', 'in-flight').then(
+        () => false,
+        () => true,
       )
+      const oldResponse = await delayed.promise
+      delayed = undefined
+      await loadFrame()
+      await disposed.promise
+      // The received buffers on this same-origin port belong to the new iframe's realm.
+      const fresh = await connect('frame', sendToFrame, new frame.contentWindow.MessageChannel())
+      const receivedBefore = [b.counts.received, fresh.counts.received]
+      old.port1.dispatchEvent(new MessageEvent('message', { data: oldResponse }))
+      await Promise.resolve()
+      const lateIgnored =
+        b.counts.received === receivedBefore[0] && fresh.counts.received === receivedBefore[1]
       const oldRejected = await stale('frame', 'echo', 'late').then(
         () => false,
         () => true,
@@ -88,12 +108,26 @@ test(
       const second = await Promise.all([check(a, 'worker'), check(fresh, 'frame')])
       await Promise.all([a.link.close(), fresh.link.close()])
       worker.terminate()
-      return { first, second, oldRejected }
+      return {
+        first,
+        second,
+        oldRejected,
+        inFlightRejected: await inFlight,
+        oldEnds: b.counts.ended,
+        lateIgnored,
+      }
     })
     const pairs = [
       ['worker/out', 'hostworker/back'],
       ['frame/out', 'hostframe/back'],
     ]
-    assert.deepEqual(result, { first: pairs, second: pairs, oldRejected: true })
+    assert.deepEqual(result, {
+      first: pairs,
+      second: pairs,
+      oldRejected: true,
+      inFlightRejected: true,
+      oldEnds: 1,
+      lateIgnored: true,
+    })
   },
 )
