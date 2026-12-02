@@ -69,6 +69,11 @@ jobs:
           ref: 9ea3074d784fa3e5723ddd6c08db3bbb44d411ff # v0.25.2
           path: .sdk/rutis
           persist-credentials: false
+      - name: Set up the Android SDK
+        if: startsWith(github.ref_name, 'link/rcp/')
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools platforms;android-34 build-tools;35.0.0
       - name: Build the RCP JVM and Android libraries
         if: startsWith(github.ref_name, 'link/rcp/')
         working-directory: link/rcp/kotlin

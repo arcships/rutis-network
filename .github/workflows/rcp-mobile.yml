@@ -63,6 +63,10 @@ jobs:
           repository: arcships/rutis
           ref: 9ea3074d784fa3e5723ddd6c08db3bbb44d411ff
           path: .sdk/rutis
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools platforms;android-34 build-tools;35.0.0
       - name: Compile Android library, host adapter and on-device vector test
         working-directory: link/rcp/kotlin
         run: ./gradlew -Pandroid=true -PrutisSdk="$GITHUB_WORKSPACE/.sdk/rutis" :android-host:assembleRelease :android-host:assembleDebugAndroidTest :android:assembleRelease :android:assembleDebugAndroidTest
