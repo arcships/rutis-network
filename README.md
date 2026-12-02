@@ -1,12 +1,11 @@
 # ![rutis-network](assets/network.svg)
 
 [![Latest release](https://img.shields.io/github/v/release/arcships/rutis-network?display_name=release&label=release)](https://github.com/arcships/rutis-network/releases/latest)
-[![Compatible rutis version](https://img.shields.io/badge/rutis-0.23.0-456b75)](https://github.com/arcships/rutis/releases/tag/v0.23.0)
 [![Quick checks](https://github.com/arcships/rutis-network/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/arcships/rutis-network/actions/workflows/checks.yml)
 [![Transport integration](https://github.com/arcships/rutis-network/actions/workflows/integration.yml/badge.svg?branch=main)](https://github.com/arcships/rutis-network/actions/workflows/integration.yml)
 [![MIT license](https://img.shields.io/github/license/arcships/rutis-network)](LICENSE)
 
-[Get started](#get-started) · [Choose a connection](#choose-a-connection) · [Version tags](https://github.com/arcships/rutis-network/tags) · [中文](README.zh-CN.md)
+[Get started](#get-started) · [Choose a connection](#choose-a-connection) · [SDK compatibility](#sdk-compatibility) · [Version tags](https://github.com/arcships/rutis-network/tags) · [中文](README.zh-CN.md)
 
 When you first deploy an application, you may not know every program it will need to work with. Some programs have to stay where the data is collected. Others run only while someone has a browser tab open. Some will be written after the application ships. If adding a capability means editing configuration in several places, those deployment files end up deciding which programs can work together.
 
@@ -42,7 +41,21 @@ If you don’t know a peer’s address on the local network, use the DNS-SD/mDNS
 
 To try rutis locally, run two hosts and call a service in one process from the other. If you already have a tailnet, try adding a worker and then removing it. To connect a different environment, use the connection plugin contract to build an adapter. [Two-host example](docs/design/06-link-tcp-integration.en.md#develop-and-load-the-tcp-plugins) · [Worker discovery](docs/design/04-link-tailscale.en.md#discover-workers-by-tag) · [Connection plugin contract](docs/design/01-link-plugin-contract.en.md)
 
-The plugins target **rutis 0.23.0**, session protocol 5, and plugin API 3. Use matching hosts and language runtimes on both ends. Each Go plugin has its own [releases](https://github.com/arcships/rutis-network/releases). Choose the archive for your host’s OS and CPU. [Install a prebuilt plugin](docs/guide/link-plugins.en.md#install-the-go-plugins)
+Install the archive for your host’s OS and CPU, and use matching runtimes on both ends. [Install a prebuilt plugin](docs/guide/link-plugins.en.md#install-the-go-plugins)
+
+### SDK compatibility
+
+The modules release independently. These builds use session protocol 5 and plugin API 3. The last column identifies the host or test environment behind each entry.
+
+| Module | Module version | rutis SDK | Host and test coverage |
+| --- | --- | --- | --- |
+| RCP | [v0.2.0](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.0) | 0.25.1 | Go, Kotlin and Swift. All three pairs passed bidirectional RPC over direct and relay on desktop and the Android/iOS simulators. |
+| RCP | v0.2.1 target | 0.25.2 | Desktop JVM and macOS, Android instrumentation and iOS Simulator XCTest with a Go peer. [Candidate matrix and commands](link/rcp/README.md) |
+| TCP, WSS, gRPC | v0.3.0, v0.3.0, v0.4.0 | 0.23.0 | Native rutis hosts on Linux with Go plugins. [Transport integration](https://github.com/arcships/rutis-network/actions/workflows/integration.yml) |
+| WebRTC | v0.2.1 | 0.23.0 | Go/Pion and browser endpoints on Linux, Chromium and Firefox. [Integration suite](link/webrtc/web) |
+| SSH, Tailscale, Cloudflared, libp2p | v0.2.1, v0.3.0, v0.2.1, v0.2.1 | 0.23.0 | Go adapters. See individual lifecycle results for the tested roles and external services. [Acceptance record](https://github.com/arcships/rutis-network/issues/47#issuecomment-7301167221) |
+| mDNS, peer group | v0.1.2 each | 0.23.0 | Three native hosts on macOS using mDNS and TCP/mTLS. [Ring test](group/peer/test/ring.test.mjs) |
+| Shared lifecycle library | v0.2.0 | 0.23.0 | Go library tested in its module and by the adapters. [Lifecycle tests](link/lifecycle) |
 
 To work on the repository, run `make setup` at the root to install development dependencies, then `make check` for formatting, static checks, and fast tests.
 

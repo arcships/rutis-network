@@ -1,12 +1,11 @@
 # ![rutis-network](assets/network.svg)
 
 [![最新发布](https://img.shields.io/github/v/release/arcships/rutis-network?display_name=release&label=release)](https://github.com/arcships/rutis-network/releases/latest)
-[![兼容的 rutis 版本](https://img.shields.io/badge/rutis-0.23.0-456b75)](https://github.com/arcships/rutis/releases/tag/v0.23.0)
 [![快速检查](https://github.com/arcships/rutis-network/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/arcships/rutis-network/actions/workflows/checks.yml)
 [![传输集成测试](https://github.com/arcships/rutis-network/actions/workflows/integration.yml/badge.svg?branch=main)](https://github.com/arcships/rutis-network/actions/workflows/integration.yml)
 [![MIT 许可证](https://img.shields.io/github/license/arcships/rutis-network)](LICENSE)
 
-[开始使用](#开始使用) · [选择连接方式](#选择连接方式) · [版本标签](https://github.com/arcships/rutis-network/tags) · [English](README.md)
+[开始使用](#开始使用) · [选择连接方式](#选择连接方式) · [SDK 兼容清单](#sdk-兼容清单) · [版本标签](https://github.com/arcships/rutis-network/tags) · [English](README.md)
 
 软件上线时，很难预先列出它以后要和哪些程序一起工作。有些程序必须留在数据产生的现场，有些只在用户打开浏览器时运行，还有些要等到下一次功能迭代才会出现。如果每增加一种能力，都要人先改好几处配置，软件能怎样协作，就受限于部署时已经接好的那几条线。
 
@@ -42,7 +41,21 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 
 第一次接触 rutis，可以先在本机启动两个宿主，让一个进程调用另一个进程提供的服务。已经有 Tailscale 网络，可以直接试节点自动加入和退出。要接入其他环境，可以按连接插件契约实现自己的适配器。[本机双宿主示例](docs/design/06-link-tcp-integration.md#开发运行和打包加载) · [节点自动发现](docs/design/04-link-tailscale.md#按标签自动发现) · [连接插件契约](docs/design/01-link-plugin-contract.md)
 
-当前插件面向 **rutis 0.23.0**，使用会话协议 5、插件 API 3。两端宿主和语言运行时需要使用匹配版本。各个 Go 插件独立发布。在 Releases 中找到要用的插件，按宿主的操作系统和 CPU 架构选择安装包。[下载发布包](https://github.com/arcships/rutis-network/releases) · [安装 Go 插件](docs/guide/link-plugins.md#安装-go-插件)
+按宿主的操作系统和 CPU 架构选择安装包，两端宿主和语言运行时使用匹配版本。[安装 Go 插件](docs/guide/link-plugins.md#安装-go-插件)
+
+### SDK 兼容清单
+
+各模块独立发布。表中各版本均使用会话协议 5、插件 API 3。
+
+| 模块 | 模块版本 | rutis SDK | 宿主与验收环境 |
+| --- | --- | --- | --- |
+| RCP | [v0.2.0](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.0) | 0.25.1 | Go、Kotlin、Swift 三组配对，桌面及 Android/iOS 模拟器均通过直连、中继双向 RPC。 |
+| RCP | v0.2.1 目标版本 | 0.25.2 | 桌面 JVM 和 macOS、Android instrumentation、iOS 模拟器 XCTest，含 Go 宿主对照。[候选版验收矩阵和运行命令](link/rcp/README.zh-CN.md) |
+| TCP、WSS、gRPC | v0.3.0、v0.3.0、v0.4.0 | 0.23.0 | Linux 原生 rutis 宿主加载 Go 插件。[集成测试](https://github.com/arcships/rutis-network/actions/workflows/integration.yml) |
+| WebRTC | v0.2.1 | 0.23.0 | Linux 上的 Go/Pion、Chromium 和 Firefox 浏览器端点。[集成测试](link/webrtc/web) |
+| SSH、Tailscale、Cloudflared、libp2p | v0.2.1、v0.3.0、v0.2.1、v0.2.1 | 0.23.0 | Go 适配器，各角色及外部服务的验证范围见[逐项验收记录](https://github.com/arcships/rutis-network/issues/47#issuecomment-7301167221)。 |
+| mDNS、peer group | 均为 v0.1.2 | 0.23.0 | macOS 上的三个原生宿主，通过 mDNS 和 TCP/mTLS 组网。[环形组网测试](group/peer/test/ring.test.mjs) |
+| 共享生命周期库 | v0.2.0 | 0.23.0 | Go 库，由模块测试和使用它的适配器覆盖。[生命周期测试](link/lifecycle) |
 
 参与仓库开发时，在根目录运行 `make setup` 安装开发依赖，再运行 `make check` 完成格式检查、静态检查和快速测试。
 

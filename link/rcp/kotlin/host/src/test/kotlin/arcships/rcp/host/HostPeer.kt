@@ -6,5 +6,5 @@ import kotlinx.serialization.json.*
 
 fun main() = runBlocking {
     val config = Json.parseToJsonElement(File(System.getenv("RCP_FIXTURE")).readText()).jsonObject
-    exchange(config, File(config.getValue("readyFile").jsonPrimitive.content))
+    exchange(config, File(config.getValue("readyFile").jsonPrimitive.content), ProcessHandle.current().pid())
 }

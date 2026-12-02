@@ -4,7 +4,7 @@
 
 TCP 的默认策略为 mTLS。显式裸 TCP 的双端配置、外层隧道的信任边界，以及各适配器的认证和轮换方案见[九种连接插件的 #47 设计提案](../design/47-link-admission.md)。
 
-插件和示例固定使用 rutis 0.23.0（会话协议 5、插件 API 3）。两端宿主和各语言运行时需要一起升级，使用协议 4 的端点会在握手时被拒绝。[版本迁移](https://github.com/arcships/rutis/blob/v0.23.0/docs/migration-0.23.md)
+安装前按[模块兼容清单](../../README.zh-CN.md#sdk-兼容清单)匹配两端宿主和语言运行时。已发布模块使用会话协议 5、插件 API 3。使用协议 4 的端点会在握手时被拒绝。[版本迁移](https://github.com/arcships/rutis/blob/v0.23.0/docs/migration-0.23.md)
 
 | 组件 | 职责 |
 | --- | --- |

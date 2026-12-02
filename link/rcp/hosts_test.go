@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arcships/rutis-network/link/lifecycle"
 	"github.com/arcships/rutis/go/rutis/rutistest"
 	"github.com/gorilla/websocket"
 )
@@ -97,6 +98,7 @@ func TestHosts(t *testing.T) {
 		if err := run.Start(); err != nil {
 			t.Fatal(err)
 		}
+		t.Logf("started host %s, PID %d", filepath.Base(filepath.Dir(path)), run.Process.Pid)
 		stop := sync.OnceFunc(func() {
 			run.Process.Signal(os.Interrupt)
 			waited := make(chan error, 1)
@@ -152,16 +154,19 @@ func TestHosts(t *testing.T) {
 	}
 	desktop := manifest("desk", directRow, relayRow)
 	stopDesktop := start(desktop)
+	client.GrantID = "original"
 	aRow := row("to-desk-a", client, "")
 	aCfg := aRow["config"].(obj)
-	path := aCfg["credentialFile"]
+	path := aCfg["credentialFile"].(string)
 	delete(aCfg, "credentialFile")
 	aCfg["credentialService"] = "device-issuer"
-	isolate := obj{"device-issuer": "private"}
+	aCfg["lifecycleService"] = "device-life"
+	isolate := obj{"device-issuer": "private", "device-life": "private"}
 	aRow["inject"] = []string{"device-issuer"}
 	aRow["isolate"] = isolate
 	issuerRow := obj{"name": "go:rcp-test-issuer", "id": "issuer", "isolate": isolate, "config": obj{"path": path, "linkId": "to-desk-a", "unavailableAttempts": 2}}
-	a := manifest("alpha", issuerRow, aRow)
+	manager := obj{"name": "go:rcp-test-manager", "id": "manager", "isolate": isolate, "inject": []string{"device-life"}}
+	a := manifest("alpha", issuerRow, aRow, manager)
 	stopA := start(a)
 	call := func(path, method, arg string, timeout time.Duration) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), timeout)
@@ -260,11 +265,73 @@ func TestHosts(t *testing.T) {
 	echo(desktop, "beta")
 	manifest("desk", directRow, relayRow)
 	echo(a, "desk")
-	stopA()
+	// Withdraw at the issuer before revoking the live row. Only the issuer's
+	// durable policy survives the host process; an old cursor must report a gap.
+	if err := os.WriteFile(path+".revoked", []byte(client.GrantID), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := call(a, "record.withdraw", `"original"`, 5*time.Second)
+	var old lifecycle.Cursor
+	if err != nil || json.Unmarshal(out, &old) != nil || old.Instance == "" {
+		t.Fatalf("withdraw: %s (%v)", out, err)
+	}
 	waitForRemoval(desktop, "alpha")
+	stopA()
 	start(a)
+	deadline = time.Now().Add(12 * time.Second)
+	for {
+		data, err := os.ReadFile(logs[a])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Count(data, []byte("stage=close reason=credential-rejected")) >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("fresh host did not refuse the withdrawn grant")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cursor, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = call(a, "record.snapshot", string(cursor), 5*time.Second)
+	var current lifecycle.Batch
+	if err != nil || json.Unmarshal(out, &current) != nil || !current.Gap || current.Cursor.Instance == old.Instance || current.Cursor.Instance == "" || len(current.Active) != 0 || readyCount(a) != 0 {
+		t.Fatalf("unexpected restarted snapshot: %s (%v)", out, err)
+	}
+	waitForRemoval(desktop, "alpha")
+	// A terminal credential refusal requires reloading the deployment row.
+	// Keep the host and issuer alive, and observe removal before restoring it.
+	manifest("alpha", issuerRow, manager)
+	deadline = time.Now().Add(12 * time.Second)
+	for {
+		out, err := call(a, "record.snapshot", "{}", 3*time.Second)
+		if err != nil && strings.Contains(string(out), "no row provides record ") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("old row still mounted: %.500s (%v)", out, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	client.GrantID = "replacement"
+	writeJSON(t, path, client)
+	manifest("alpha", issuerRow, aRow, manager)
 	echo(a, "desk")
 	echo(desktop, "alpha")
+	reloaded, err := json.Marshal(current.Cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = call(a, "record.snapshot", string(reloaded), 5*time.Second)
+	var live lifecycle.Batch
+	if err != nil || json.Unmarshal(out, &live) != nil || !live.Gap || live.Cursor.Instance == "" ||
+		live.Cursor.Instance == current.Cursor.Instance || len(live.Active) != 1 ||
+		live.Active[0].Stage != "attached" || live.Active[0].Grant != client.GrantID || readyCount(a) != 1 {
+		t.Fatalf("replacement grant on reloaded row: %s (%v)", out, err)
+	}
 	echo(desktop, "beta")
 	// Shut the two-session host down while both peers can still acknowledge
 	// its teardown. Each live peer must withdraw the desk service afterwards.

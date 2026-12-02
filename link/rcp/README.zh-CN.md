@@ -56,7 +56,7 @@ Kotlin 为每台设备启动一个协程，调用 `runRcp(provider = { freshGran
 
 ### 使用 rutis 0.25 挂载服务
 
-iOS 17+ / macOS 14+ 以本地 Swift 包引入 [RutisRCPHost](swift-host)，导入 `Rutis`、`RutisRCP` 和 `RutisRCPHost`。Android API 29+ 使用 Gradle 的 `:android-host` 模块（桌面 JVM 用 `:host`）、JDK 17 及 [rutis v0.25.1](https://github.com/arcships/rutis/tree/v0.25.1) 源码。从 Kotlin 项目构建时，将 `RUTIS_SDK` 设为该检出目录。两个适配器都会将协商出的明文消息上限交给 SDK。
+iOS 17+ / macOS 14+ 以本地 Swift 包引入 [RutisRCPHost](swift-host)，导入 `Rutis`、`RutisRCP` 和 `RutisRCPHost`。Android API 29+ 使用 Gradle 的 `:android-host` 模块（桌面 JVM 用 `:host`）、JDK 17 及 [rutis v0.25.2](https://github.com/arcships/rutis/tree/v0.25.2) 源码。从 Kotlin 项目构建时，将 `RUTIS_SDK` 设为该检出目录。两个适配器都会将协商出的明文消息上限交给 SDK。
 
 ```swift
 let link = RCPHostLink(row: row) { try await freshGrant() }
@@ -85,12 +85,12 @@ Kotlin 与 Swift 应用互调时，两端的 `RutisApp` 都要启用服务模式
 在 macOS 上启动 Android 模拟器（API 29 或更高）和 iOS 模拟器（iOS 17 或更高）。使用 Xcode、JDK 17、Python 3、Go、Node 和 Android SDK 34，把 `adb` 放在 PATH。下面的命令从仓库根目录运行，SHA 填干净 SDK 检出的完整提交。Go 对照可用 `RUTIS_HOST` 指定已发布宿主，默认取自已有的 npm 锁文件。
 
 ```sh
-RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=83e1a9b4ac231f2098975759ab7760c61bb5f6bc \
+RUTIS_SDK=/path/to/rutis RCP_SDK_SHA=9ea3074d784fa3e5723ddd6c08db3bbb44d411ff \
 RCP_ANDROID_SERIAL=emulator-5554 RCP_IOS_UDID="$ios_udid" \
 make integration-rcp-candidate
 ```
 
-从 `xcrun simctl list devices booted` 取 UDID 填入 `ios_udid`，从 `adb devices` 取序列号。Gradle 和 SwiftPM 从同一检出解析依赖。命令跑六项桌面用例，构建并安装 instrumentation APK、构建模拟器 XCTest，再在这两个设备上跑同样六项。双 App 均显式启用 `servicesOnly`，Go 宿主对照使用默认带事件的宿主模式。失败时，日志列出两端是否连接、是否装载及回显是否完成。[模拟器故障跟踪](https://github.com/arcships/rutis-network/issues/77)
+从 `xcrun simctl list devices booted` 取 UDID 填入 `ios_udid`，从 `adb devices` 取序列号。Gradle 和 SwiftPM 从同一检出解析依赖。命令跑六项桌面用例，构建并安装 instrumentation APK、构建模拟器 XCTest，再在这两个设备上跑同样六项。两个阶段还分别运行四组生命周期用例，覆盖 Kotlin 和 Swift 的直连、中继。每组撤销 A 并检查旧句柄，再用 B 的原连接双向调用。随后重新启动进程，读取旧游标，先用已撤销的授权尝试连接，再换新授权恢复双向 RPC。Go 进程重启用例由 `make integration-rcp-hosts` 运行。双 App 均显式启用 `servicesOnly`，Go 宿主对照使用默认带事件的宿主模式。失败时，日志列出两端是否连接、是否装载及回显是否完成。[模拟器故障跟踪](https://github.com/arcships/rutis-network/issues/77)
 
 ## 验证
 

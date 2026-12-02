@@ -10,11 +10,11 @@ kotlin {
 }
 dependencies {
     api(project(":"))
-    api("io.github.arcships:rutis:0.25.1")
+    api("io.github.arcships:rutis:0.25.2")
     implementation(libs.coroutines)
     testImplementation(kotlin("test-junit5"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
-    kspTest("io.github.arcships:rutis-ksp:0.25.1")
+    kspTest("io.github.arcships:rutis-ksp:0.25.2")
     testImplementation("io.ktor:ktor-server-cio:3.3.2")
     testImplementation("io.ktor:ktor-server-websockets:3.3.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
