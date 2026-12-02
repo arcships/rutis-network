@@ -1,0 +1,16 @@
+{
+  "name": "@arcships/rutis-link-messageport",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": { ".": { "types": "./dist/port.d.ts", "import": "./dist/port.js" } },
+  "files": ["dist", "README.md", "README.zh-CN.md"],
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "prepack": "npm run build && node -e \"require('node:fs').copyFileSync('../../LICENSE', 'dist/LICENSE')\"",
+    "test:unit": "npm run build && node --test test/*.test.mjs"
+  },
+  "devDependencies": { "typescript": "6.0.3" }
+}

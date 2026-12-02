@@ -33,7 +33,7 @@ go-vet:
 go-test:
 	@set -e; for mod in $(GO_MODULES); do sh scripts/in-go-module.sh "$$mod" go test -mod=readonly -short ./...; done
 
-integration: integration-tcp integration-grpc integration-webrtc integration-websocket integration-rcp $(if $(MDNS_TEST_INTERFACE),integration-peer-group)
+integration: integration-messageport integration-tcp integration-grpc integration-webrtc integration-websocket integration-rcp $(if $(MDNS_TEST_INTERFACE),integration-peer-group)
 
 integration-websocket:
 	sh scripts/in-go-module.sh link/websocket go build -mod=readonly -o /dev/null ./cmd/link-websocket
@@ -92,3 +92,10 @@ integration-rcp-host-matrix:
 .PHONY: integration-rcp-candidate
 integration-rcp-candidate:
 	sh scripts/test-rcp-candidate.sh
+
+.PHONY: integration-messageport
+integration-messageport:
+	npm ci --prefix link/messageport
+	npm run build --prefix link/messageport
+	npm run build --prefix link/webrtc/web
+	node --test link/messageport/test/browser.mjs
