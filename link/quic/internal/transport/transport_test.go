@@ -2,6 +2,7 @@ package transport_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -215,6 +216,16 @@ func TestRemoteClose(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			conn, peer, stream := independentPeer(t, credentials(t), true)
 			reader := bufio.NewReader(conn)
+			if mode == "frame-boundary" {
+				frame := []byte{0, 0, 0, 1, 42}
+				if _, err := stream.Write(frame); err != nil {
+					t.Fatal(err)
+				}
+				var got [5]byte
+				if _, err := io.ReadFull(reader, got[:]); err != nil || !bytes.Equal(got[:], frame) {
+					t.Fatalf("final complete frame: %x (%v)", got, err)
+				}
+			}
 			if mode == "partial-frame" {
 				if _, err := stream.Write([]byte{0, 0}); err != nil {
 					t.Fatal(err)
