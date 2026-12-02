@@ -50,7 +50,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | 模块 | 模块版本 | rutis SDK | 宿主与验收环境 |
 | --- | --- | --- | --- |
 | RCP | [v0.2.0](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.0) | 0.25.1 | Go、Kotlin、Swift 三组配对，桌面及 Android/iOS 模拟器均通过直连、中继双向 RPC。 |
-| RCP | v0.2.1 目标版本 | 0.25.2 | 桌面 JVM 和 macOS、Android instrumentation、iOS 模拟器 XCTest，含 Go 宿主对照。[候选版验收矩阵和运行命令](link/rcp/README.zh-CN.md) |
+| RCP | [v0.2.1](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.1) | 0.25.2 | Go、Kotlin、Swift 在桌面和 Android/iOS 模拟器上通过 12 个直连或中继双向 RPC 场景，以及 8 个撤权与进程重启场景。[验收记录](https://github.com/arcships/rutis-network/pull/112) |
 | TCP、WSS、gRPC | v0.3.0、v0.3.0、v0.4.0 | 0.23.0 | Linux 原生 rutis 宿主加载 Go 插件。[集成测试](https://github.com/arcships/rutis-network/actions/workflows/integration.yml) |
 | WebRTC | v0.2.1 | 0.23.0 | Linux 上的 Go/Pion、Chromium 和 Firefox 浏览器端点。[集成测试](link/webrtc/web) |
 | SSH、Tailscale、Cloudflared、libp2p | v0.2.1、v0.3.0、v0.2.1、v0.2.1 | 0.23.0 | Go 适配器，各角色及外部服务的验证范围见[逐项验收记录](https://github.com/arcships/rutis-network/issues/47#issuecomment-7301167221)。 |
