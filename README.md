@@ -50,7 +50,7 @@ The modules release independently. These builds use session protocol 5 and plugi
 | Module | Module version | rutis SDK | Host and test coverage |
 | --- | --- | --- | --- |
 | RCP | [v0.2.0](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.0) | 0.25.1 | Go, Kotlin and Swift. All three pairs passed bidirectional RPC over direct and relay on desktop and the Android/iOS simulators. |
-| RCP | v0.2.1 target | 0.25.2 | Desktop JVM and macOS, Android instrumentation and iOS Simulator XCTest with a Go peer. [Candidate matrix and commands](link/rcp/README.md) |
+| RCP | [v0.2.1](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.1) | 0.25.2 | Go, Kotlin and Swift passed 12 bidirectional RPC cases over direct and relay connections on desktop and the Android/iOS simulators, plus 8 revocation and restart cases. [Acceptance results](https://github.com/arcships/rutis-network/pull/112) |
 | TCP, WSS, gRPC | v0.3.0, v0.3.0, v0.4.0 | 0.23.0 | Native rutis hosts on Linux with Go plugins. [Transport integration](https://github.com/arcships/rutis-network/actions/workflows/integration.yml) |
 | WebRTC | v0.2.1 | 0.23.0 | Go/Pion and browser endpoints on Linux, Chromium and Firefox. [Integration suite](link/webrtc/web) |
 | SSH, Tailscale, Cloudflared, libp2p | v0.2.1, v0.3.0, v0.2.1, v0.2.1 | 0.23.0 | Go adapters. See individual lifecycle results for the tested roles and external services. [Acceptance record](https://github.com/arcships/rutis-network/issues/47#issuecomment-7301167221) |
