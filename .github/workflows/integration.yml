@@ -74,14 +74,19 @@ jobs:
         run: |
           npm ci
           node_modules/.bin/rutis-host --version
-      - name: Install Chromium, Firefox and their system dependencies
-        if: matrix.suite.transport == 'webrtc'
-        working-directory: ${{ matrix.suite.package }}
-        run: node_modules/.bin/playwright install --with-deps chromium firefox
-      - name: Install Chromium for MessagePort browser tests
-        if: matrix.suite.transport == 'messageport'
+      - name: Install browsers for the selected integration suite
+        if: matrix.suite.transport == 'webrtc' || matrix.suite.transport == 'messageport'
         working-directory: link/webrtc/web
-        run: node_modules/.bin/playwright install --with-deps chromium
+        shell: bash
+        run: |
+          browsers=(chromium)
+          if [[ "$TRANSPORT" == webrtc ]]; then browsers+=(firefox); fi
+          # Provision OS packages when the runner allows it. Unprivileged
+          # runners supply their own system libraries and install browsers as the runner user.
+          if [[ $(id -u) == 0 ]] || sudo -n true 2>/dev/null; then
+            node_modules/.bin/playwright install-deps "${browsers[@]}"
+          fi
+          node_modules/.bin/playwright install "${browsers[@]}"
       - run: make "integration-$TRANSPORT"
         if: matrix.suite.transport != 'rcp'
         env:
