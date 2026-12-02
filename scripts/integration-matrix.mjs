@@ -33,6 +33,9 @@ function changed(paths) {
 }
 
 const suites = []
+if (changed(['link/messageport/', 'link/webrtc/web/'])) {
+  suites.push({ transport: 'messageport', package: 'link/webrtc/web' })
+}
 if (changed(['link/rcp/', 'link/tcp/'])) suites.push({ transport: 'rcp', package: 'link/rcp/testdata/host' })
 if (changed(['link/websocket/', 'link/tcp/']))
   suites.push({ transport: 'websocket', package: 'link/tcp/node' })
