@@ -42,6 +42,9 @@ func Listen(address string, security *tls.Config) (*quic.Listener, error) {
 	if next.GetConfigForClient != nil {
 		return nil, errors.New("dynamic TLS config can override client admission; use GetCertificate")
 	}
+	if next.ClientCAs == nil {
+		return nil, errors.New("client trust roots are required")
+	}
 	next.ClientAuth = tls.RequireAndVerifyClientCert
 	return quic.ListenAddr(address, next, config(true))
 }
@@ -70,6 +73,20 @@ func Accept(ctx context.Context, conn *quic.Conn) (net.Conn, error) {
 type streamConn struct {
 	*quic.Stream
 	conn *quic.Conn
+}
+
+// The session bridge interprets EOF at a frame boundary as orderly peer
+// shutdown and EOF inside a frame as truncation. Keep reset and local errors.
+func (s *streamConn) Read(p []byte) (int, error) {
+	n, err := s.Stream.Read(p)
+	if err == nil {
+		return n, nil
+	}
+	var appErr *quic.ApplicationError
+	if errors.As(err, &appErr) && appErr.Remote && appErr.ErrorCode == 0 {
+		return n, io.EOF
+	}
+	return n, err
 }
 
 func (s *streamConn) LocalAddr() net.Addr  { return s.conn.LocalAddr() }
