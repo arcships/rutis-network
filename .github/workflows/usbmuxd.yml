@@ -1,0 +1,42 @@
+name: iOS usbmuxd
+on:
+  pull_request:
+    paths: ['link/usbmuxd/**', 'link/tcp/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/usbmuxd.yml']
+  push:
+    branches: [main]
+    paths: ['link/usbmuxd/**', 'link/tcp/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/usbmuxd.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: usbmuxd-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  hosts:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: |
+            link/usbmuxd/go.sum
+            link/tcp/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.18.0'
+          cache: npm
+          cache-dependency-path: link/tcp/node/package-lock.json
+      - run: npm ci --prefix link/tcp/node
+      - name: Warm the Go build cache before the timed host test
+        run: sh scripts/in-go-module.sh link/usbmuxd go build -mod=readonly ./cmd/link-usbmuxd ../tcp/cmd/link-tcp
+      - name: Install USB tools
+        run: |
+          brew install libimobiledevice
+          idevice_id --version
+          iproxy --version
+      - name: Exercise real iproxy against two local test devices
+        run: sh scripts/in-go-module.sh link/usbmuxd node --test --test-reporter=../../scripts/integration-reporter.mjs test/hosts.test.mjs
