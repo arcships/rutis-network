@@ -35,6 +35,10 @@ Go 嵌入方的 `Provider` 可通过 `Credentials.WSSRoots` 为每次出站 WSS 
 
 用 `go:link-quic-listen` 和 `go:link-quic-dial` 在 UDP 地址上建立 QUIC v1 双向流。两端都验证证书链，拨号端另行验证主机名。可指定 `ca`、`cert`、`key` 文件，或通过隔离的 `credentialService.acquire(role)` 提供 PEM 字节。通过准入后，每条流使用 TCP 分帧桥打开独立会话。连接行负责断线重拨，证书仅用于连接准入。[双端配置、控制和真实宿主测试](../../link/quic/README.zh-CN.md)
 
+## Android USB 与 ADB
+
+[go:link-adb](../../link/adb/README.zh-CN.md) 从 `adb devices -l` 选择已授权的设备。配置序列号、`forward` 或 `reverse`、设备端口和 mTLS 文件。插件分配回环端口，以 TCP OPEN 确认准入，设备重连后重新建立会话。卸载时仅移除本行仍持有的映射。
+
 ## Android Binder
 
 从 [Android Binder v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/binder/v0.1.0) 下载 AAR、源码包和 `SHA256SUMS`，运行 `shasum -a 256 -c SHA256SUMS`。将 `rutis-binder-android-v0.1.0.aar` 放入两个同签名应用的 `libs` 目录，按[接入说明](../../link/binder/README.zh-CN.md)添加 Kotlin SDK、协程和 KSP 依赖。解压 `link-binder-v0.1.0-android.tar.gz` 可运行示例和仪器测试。

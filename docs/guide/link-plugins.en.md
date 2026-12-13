@@ -35,6 +35,10 @@ Download the archive for your platform and `SHA256SUMS` from [QUIC v0.1.0](https
 
 Use `go:link-quic-listen` and `go:link-quic-dial` to establish a bidirectional QUIC v1 stream at a UDP address. Both endpoints verify the certificate chain, and the dialer checks the server name. Provide `ca`, `cert` and `key` files or inject PEM bytes through an isolated `credentialService.acquire(role)`. Each admitted stream opens its own session through the TCP frame bridge. The adapter handles reconnection and uses certificates only for admission. [Configuration, controls and real host tests](../../link/quic/README.md)
 
+## Android USB and ADB
+
+[go:link-adb](../../link/adb/README.md) selects an authorized USB device from `adb devices -l`. Set the serial, `forward` or `reverse`, device port and mTLS files. Each row allocates a loopback port, confirms TCP OPEN admission and reconnects when the device returns. Unload removes only a matching mapping owned by that row.
+
 ## Android Binder
 
 Download the AAR, source archive and `SHA256SUMS` from [Android Binder v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/binder/v0.1.0). Run `shasum -a 256 -c SHA256SUMS`. Place `rutis-binder-android-v0.1.0.aar` in the `libs` directory of each app signed with the same key. Follow the [setup guide](../../link/binder/README.md) to add the Kotlin SDK, coroutines and KSP dependencies. Extract `link-binder-v0.1.0-android.tar.gz` for the examples and instrumentation tests.
