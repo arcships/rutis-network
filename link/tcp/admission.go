@@ -326,6 +326,13 @@ func (p AdmissionPolicy) decide(a *lifecycle.Attempt, conn net.Conn, tag byte, p
 	if err != nil {
 		return 0, nil, err
 	}
+	// Reject a replay before opening the signing key. Concurrent first
+	// claims still compete at commitFile, which never replaces a receipt.
+	if _, err := os.Lstat(path); err == nil {
+		return 0, nil, denied
+	} else if !os.IsNotExist(err) {
+		return 0, nil, unavailable
+	}
 	if err = a.Authorize(g.ID, g.OnlineUntil); err != nil {
 		return 0, nil, denied
 	}

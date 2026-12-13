@@ -34,3 +34,5 @@ tag 用十六进制表示。邀请凭证是签发方给出的高熵不透明字�
 ## 互通验收
 
 Go、Node 使用同一组[解析向量](vectors/tcp-admission-v1.json)，包含带有效签名的公开 CSR、对应样例证书及两种 pin 编码。示例 SHA-256 SPKI pin 对 DER SubjectPublicKeyInfo 求哈希；兼容 Dim 的 pin 对原始 32 字节 Ed25519 公钥求 SHA-256 后取前 20 字节。校验器须显式选择算法。除明确标为截断的用例外，每段十六进制表示一条记录。成功解析请求后仍须执行准入策略。真实宿主还要测试记录分段、READY 与首条会话帧合并读取、pin 不符和缺少 ALPN、旧 mTLS 与显式裸 TCP、邀请入口拒绝 OPEN、丢失 READY 或 ISSUED、并发消费同一邀请、最后一笔写入期间撤销或停止。分别核对两端的 open 次数和终止结果。[生命周期验收](47-link-lifecycle.md)
+
+`make integration-tcp` 使用 Go 和 Node 拨号端分别执行[应答丢失测试](../../link/tcp/node/test/admission-loss.test.mjs)。测试在丢弃完整应答前核对消费记录，按各自的游标读取两端生命周期事件，并统计 `sessions.open` 实际调用次数。监听端沿用原授权目录重启后，即使签发密钥暂时不可用，也应明确拒绝已消费的注册授权。换用新授权后须完成一次 RPC。

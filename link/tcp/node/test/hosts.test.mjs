@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto'
+import { createHash, randomUUID, X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createConnection, createServer } from 'node:net'
@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import { rootCertificates } from 'node:tls'
 import { createTcpDial } from '../src/dial.ts'
+import { grantFiles, issuer } from './fixtures/admission.mjs'
 import { manager } from './fixtures/manager.mjs'
 import { exec, row, setup, startHost } from './fixtures/hosts.mjs'
 
@@ -242,33 +243,7 @@ test('Go and Node enroll before the same listener switches to mandatory client c
   const env = await setup(t),
     marker = randomUUID(),
     { cert, key } = env.identity
-  const pin = {
-    algorithm: 'sha256-spki',
-    hex: createHash('sha256')
-      .update(new X509Certificate(await readFile(cert)).publicKey.export({ format: 'der', type: 'spki' }))
-      .digest('hex'),
-  }
-  const ca = join(env.dir, 'issuer.pem'),
-    caKey = join(env.dir, 'issuer.key')
-  await exec('openssl', [
-    'req',
-    '-x509',
-    '-newkey',
-    'rsa:2048',
-    '-nodes',
-    '-days',
-    '1',
-    '-subj',
-    '/CN=issuer',
-    '-addext',
-    'basicConstraints=critical,CA:TRUE',
-    '-addext',
-    'keyUsage=critical,keyCertSign',
-    '-keyout',
-    caKey,
-    '-out',
-    ca,
-  ])
+  const { pin, ca, caKey } = await issuer(env)
   const witness = row('beacon', 'test/fixtures/witness.mjs', { proof: marker })
   const listen = (port, security, admission) => [
     row('accept', 'go:link-tcp-listen', { port, security, admission }),
@@ -300,19 +275,7 @@ test('Go and Node enroll before the same listener switches to mandatory client c
       certificateOut = join(env.dir, id + '-new.pem')
     await exec('openssl', ['genpkey', '-algorithm', 'ED25519', '-out', enrollmentKey])
     for (const mode of ['invite', 'enroll']) {
-      const proof = randomBytes(32),
-        proofFile = join(env.dir, id + mode + '.proof'),
-        stem = createHash('sha256').update(proof).digest('hex')
-      await writeFile(proofFile, proof, { mode: 0o600 })
-      await writeFile(
-        join(env.dir, stem + '.json'),
-        JSON.stringify({
-          id,
-          audience: 'office',
-          operation: mode,
-          expiresAt: new Date(Date.now() + 3600000),
-        }),
-      )
+      const { proofFile } = await grantFiles(env, id, mode)
       const config = {
         port: ports[mode],
         security: { mode: 'tls', pin },
