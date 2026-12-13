@@ -58,3 +58,7 @@ npm run test:electron --prefix link/messageport
 ## Android WebView
 
 [Android 适配器](android/README.zh-CN.md) 把一个端口交给已准入的 HTTPS 文档，将另一端接入 Kotlin 的 `RutisApp`。两端都启用 `servicesOnly`。连接 Android 设备后运行 `make integration-messageport-android`，验证共用页面、原生主动推送、背压和导航。
+
+## 安装发布包
+
+`link/messageport/v*` 工作流按同一版本打包页面端点和传输包，用最终归档安装并执行 Chromium 测试。把全部发布文件放在同一目录，运行 `sha256sum -c SHA256SUMS` 校验，再执行 `npm install ./arcships-rutis-page-endpoint-*.tgz ./arcships-rutis-link-messageport-*.tgz`。已有会话提供方的项目只需安装传输包。Android AAR 可按需引入。

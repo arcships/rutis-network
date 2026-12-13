@@ -58,3 +58,7 @@ npm run test:electron --prefix link/messageport
 ## Android WebView
 
 The [Android adapter](android/README.md) gives one port to the approved HTTPS document and connects the other to Kotlin's `RutisApp`. Enable `servicesOnly` on both endpoints. Run `make integration-messageport-android` with a connected Android device to test the shared page, native push, backpressure and navigation.
+
+## Install the release artifacts
+
+The `link/messageport/v*` workflow packs the page endpoint and the transport at the same version. It installs those exact archives for the Chromium test. From a directory containing the complete set of downloaded assets, verify `sha256sum -c SHA256SUMS`. Then run `npm install ./arcships-rutis-page-endpoint-*.tgz ./arcships-rutis-link-messageport-*.tgz`. A project with its own session provider only needs the transport archive. The Android AAR is optional.

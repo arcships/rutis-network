@@ -59,3 +59,18 @@ make integration-messageport-android
 ```
 
 命令会构建 release AAR，并在 Android 上运行三项测试，覆盖双 WebView、错误来源拒绝、双向调用、原生推送、导航后旧调用隔离、重复确认和背压下关闭。测试页面从本地资源加载，禁止访问外部网络。
+
+## 引入预编译 AAR
+
+将校验通过的 Android 归档复制到 `app/libs/messageport.aar`。本地 AAR 没有传递依赖。参照 [settings.gradle.kts](settings.gradle.kts) 引入 rutis SDK，在应用模块中声明以下依赖。
+
+```kotlin
+dependencies {
+    implementation(files("libs/messageport.aar"))
+    implementation("io.github.arcships:rutis:0.25.2")
+    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+}
+```
+
+使用注解服务和客户端时，在应用模块启用 KSP 并添加 `ksp("io.github.arcships:rutis-ksp:0.25.2")`。

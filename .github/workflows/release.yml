@@ -10,6 +10,7 @@ on:
       - 'link/grpc/v*'
       - 'link/libp2p/v*'
       - 'link/webrtc/v*'
+      - 'link/messageport/v*'
       - 'link/websocket/v*'
       - 'link/rcp/v*'
       - 'discovery/mdns/v*'
@@ -39,7 +40,17 @@ jobs:
           persist-credentials: false
       - name: Require a commit from main
         run: git merge-base --is-ancestor HEAD origin/main
+      - name: Set up Node for the standalone page and port packages
+        if: startsWith(github.ref_name, 'link/messageport/')
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.18.0'
+          cache: npm
+          cache-dependency-path: |
+            link/page/package-lock.json
+            link/messageport/package-lock.json
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: "!startsWith(github.ref_name, 'link/messageport/')"
         with:
           go-version-file: .go-version
           cache: false
@@ -57,12 +68,12 @@ jobs:
           filename=$(npm pack --json --pack-destination "$RUNNER_TEMP" | jq -er '.[0].filename')
           echo "filename=$filename" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        if: startsWith(github.ref_name, 'link/rcp/')
+        if: startsWith(github.ref_name, 'link/rcp/') || startsWith(github.ref_name, 'link/messageport/')
         with:
           distribution: temurin
           java-version: '17'
       - name: Check out the rutis SDK for the mobile host adapters
-        if: startsWith(github.ref_name, 'link/rcp/')
+        if: startsWith(github.ref_name, 'link/rcp/') || startsWith(github.ref_name, 'link/messageport/')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: arcships/rutis
@@ -70,7 +81,7 @@ jobs:
           path: .sdk/rutis
           persist-credentials: false
       - name: Set up the Android SDK
-        if: startsWith(github.ref_name, 'link/rcp/')
+        if: startsWith(github.ref_name, 'link/rcp/') || startsWith(github.ref_name, 'link/messageport/')
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: platform-tools platforms;android-34 build-tools;35.0.0
@@ -78,7 +89,24 @@ jobs:
         if: startsWith(github.ref_name, 'link/rcp/')
         working-directory: link/rcp/kotlin
         run: ./gradlew -Pandroid=true -PrutisSdk="$GITHUB_WORKSPACE/.sdk/rutis" :jar :host:jar :android:assembleRelease :android-host:assembleRelease
+      - name: Pack and install both MessagePort tarballs and build the Android adapter
+        if: startsWith(github.ref_name, 'link/messageport/')
+        run: |
+          version=${GITHUB_REF_NAME##*/}
+          [[ $GITHUB_REF_NAME == "link/messageport/$version" && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          for project in link/page link/messageport; do
+            (cd "$project" && npm ci && npm version "$version" --no-git-tag-version --allow-same-version --ignore-scripts)
+          done
+          link/messageport/node_modules/.bin/playwright install --with-deps chromium
+          assets="$RUNNER_TEMP/assets"
+          mkdir -p "$assets"
+          MESSAGEPORT_PACK_DIR="$assets" node --test link/messageport/test/browser.mjs
+          (cd link/messageport/android && ../../rcp/kotlin/gradlew -PrutisSdk="$GITHUB_WORKSPACE/.sdk/rutis" assembleRelease)
+          cp link/messageport/android/build/outputs/aar/rutis-messageport-release.aar "$assets/rutis-messageport-android-$version.aar"
+          cd "$assets"
+          sha256sum *.tgz *.aar > SHA256SUMS
       - name: Cross-compile and archive the plugin
+        if: "!startsWith(github.ref_name, 'link/messageport/')"
         run: scripts/package-plugin.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/assets"
       - name: Verify and stage the browser tarball
         if: startsWith(github.ref_name, 'link/webrtc/')
@@ -120,8 +148,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          files=(*.tar.gz *.zip SHA256SUMS)
-          if [[ ${GITHUB_REF_NAME%/*} == link/webrtc ]]; then files+=(*.tgz); fi
+          if [[ ${GITHUB_REF_NAME%/*} == link/messageport ]]; then
+            files=(*.tgz *.aar SHA256SUMS)
+          else
+            files=(*.tar.gz *.zip SHA256SUMS)
+            if [[ ${GITHUB_REF_NAME%/*} == link/webrtc ]]; then files+=(*.tgz); fi
+          fi
           if gh release view "$GITHUB_REF_NAME" --json assets,isDraft > "$RUNNER_TEMP/release.json"; then
             if jq -e '.isDraft' "$RUNNER_TEMP/release.json" >/dev/null; then
               gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
@@ -136,7 +168,9 @@ jobs:
             flags=()
             if [[ ${GITHUB_REF_NAME##*/} == *-* ]]; then flags+=(--prerelease); fi
             notes="Download the archive for your OS and CPU and check its SHA-256 against SHA256SUMS. Extract plugins/go/ into your host project."
-            if [[ ${GITHUB_REF_NAME%/*} == discovery/mdns ]]; then
+            if [[ ${GITHUB_REF_NAME%/*} == link/messageport ]]; then
+              notes="Verify SHA256SUMS and install both .tgz files with npm install. The optional Android AAR targets rutis 0.25.2. See the [WebView setup](https://github.com/$GH_REPO/blob/$GITHUB_SHA/link/messageport/android/README.md)."
+            elif [[ ${GITHUB_REF_NAME%/*} == discovery/mdns ]]; then
               notes+=" DNS-SD publishing and interface-bound description HTTP require macOS or Linux. Linux publishing also requires Avahi and its DNS-SD compatibility library."
             elif [[ ${GITHUB_REF_NAME%/*} == link/webrtc ]]; then
               notes+=" Browser projects can install the separate .tgz with npm install."

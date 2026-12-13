@@ -59,3 +59,18 @@ make integration-messageport-android
 ```
 
 This builds the release AAR and runs three tests on Android. They cover two WebViews, wrong-origin rejection, bidirectional calls, native push, stale calls after navigation, duplicate acknowledgements and closing under backpressure. The page assets are served locally with network access disabled.
+
+## Use a prebuilt AAR
+
+Copy the verified Android archive to `app/libs/messageport.aar`. A local AAR carries no transitive dependencies. Include the rutis SDK as in [settings.gradle.kts](settings.gradle.kts) and add the following to the app module.
+
+```kotlin
+dependencies {
+    implementation(files("libs/messageport.aar"))
+    implementation("io.github.arcships:rutis:0.25.2")
+    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+}
+```
+
+For annotated services and clients, apply KSP and add `ksp("io.github.arcships:rutis-ksp:0.25.2")`.

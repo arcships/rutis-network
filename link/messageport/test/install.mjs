@@ -12,12 +12,14 @@ export async function install(t) {
   const cwd = await mkdtemp(join(tmpdir(), 'rutis-page-'))
   t.after(() => rm(cwd, { recursive: true, force: true }))
   await writeFile(join(cwd, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
+  // A release keeps exactly the tarballs installed by this test.
+  const destination = process.env.MESSAGEPORT_PACK_DIR ?? cwd
   const archives = []
   for (const dir of ['../../page/', '../']) {
-    const { stdout } = await exec('npm', ['pack', '--json', '--pack-destination', cwd], {
+    const { stdout } = await exec('npm', ['pack', '--json', '--pack-destination', destination], {
       cwd: new URL(dir, import.meta.url),
     })
-    archives.push(join(cwd, JSON.parse(stdout)[0].filename))
+    archives.push(join(destination, JSON.parse(stdout)[0].filename))
   }
   await exec('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', ...archives], {
     cwd,
