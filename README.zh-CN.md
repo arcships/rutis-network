@@ -37,6 +37,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | 原生应用使用标准 QUIC 库 | 用双向 TLS 和可靠流连接。[原生 QUIC 与独立对端示例](link/quic/README.zh-CN.md) |
 | 两端通过 Peer ID 识别对方 | 使用 Go 版 libp2p，通过 QUIC 直连或指定中继。[libp2p](docs/design/09-p2p-plugins.md) |
 | 在本机连接两个宿主，或已有 TCP 转发通道 | 使用双向 TLS 认证建立连接。[TCP](docs/design/06-link-tcp-integration.md) |
+| 局域网仪表通过单播或组播上报 | 用 [UDP 数据报服务](protocol/udp/README.zh-CN.md) 收发原始载荷，保留来源和接收时间。 |
 | 多个局域网成员需要组成环、树或网状网络 | 从 mDNS 连接说明中选邻居，并为每条边指定唯一拨号方。[Go 组网插件与环形示例](group/peer/README.zh-CN.md) |
 
 在局域网里还不知道对端地址时，可以用 DNS-SD/mDNS 插件发现已就绪的服务入口，再由连接插件验证对端并建立会话。[通过服务发现建立 mTLS 连接](discovery/mdns/README.zh-CN.md) · [发现与组网的服务边界](docs/research/network-groups.md)
