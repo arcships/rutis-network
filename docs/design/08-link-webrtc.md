@@ -153,6 +153,10 @@ page.provide('display', {
 
 `role` 取 `offerer` 或 `answerer`，`type` 取 `offer` 或 `answer`。`expiresAt` 使用 UTC 的 RFC 3339 时间，作为本次协商的最晚完成时间；过期后重连需获取新尝试。提供方按已认证的成员分配角色，同一端重复领取得到相同结果。适配器启动工作后即返回控制调用，`waitForChange` 用于等待实际连通。健康连接中的一端拒绝另一个尝试顶替它。
 
+可选的 `onlineUntil` 使用 RFC 3339 时间，限定成员保持会话在线的期限。[示例信令服务器](../../link/webrtc/example/server.mjs) 分别读取 `PAIR_A_ONLINE_UNTIL` 和 `PAIR_B_ONLINE_UNTIL`，只在对应成员的授权中返回该期限。两者都省略时，协商期限过后会话仍可在线。TURN 续期不能延长在线授权。
+
+浏览器通过 `link.lifecycle.waitEvents`、Go 插件行通过隔离的 `lifecycleService` 读取[生命周期事件](../../link/lifecycle/README.zh-CN.md)。本地判定到期的一端只提交一次原因是 `online-expired` 的 `ended` 事件，并停止重试。对端观察到通道关闭，如果开启了重连则可以重试。Pion 作为对端时，`ended` 原因为 `transport-loss`，Chromium 作为对端时为 `channel-closed`。
+
 ## 通道、消息与清理
 
 发起方创建唯一的二进制通道，label 为 `rutis`，protocol 为 `rutis-link/1`，使用可靠、有序传输。应答方校验这些属性，拒绝额外通道。双方先安装接收与关闭处理，再挂载会话。Go 注入 `rutis/sessions`；浏览器适配器接受页面端点的 `open(far) → near`。适配器只处理不透明字节。[Go 使用的 Far/Near 形态](../../link/tcp/bridge.go) · [WebRTC Data Channels](https://www.rfc-editor.org/rfc/rfc8831)
@@ -186,3 +190,5 @@ go test -race ./...
 在 `link/page` 执行 `npm run test:unit` 验证[独立页面端点](../../link/page/README.zh-CN.md)。在 `link/webrtc/web` 执行同一命令验证通道和配对。`npm run test:integration` 先构建产物，再用 `node:test` 运行真实宿主、浏览器和 TURN 用例。`npm test` 依次运行两组测试。
 
 端到端测试使用原版 rutis-host 0.23、Chromium、Firefox，以及回环地址上的真实 STUN/TURN 服务器。两种端点组合都运行直连和强制 TURN，检查双方实选路径与双向 RPC。中继测试终止 TURN 进程，等待远端服务撤下，再用同一端口启动 TURN，确认能再次调用。短期凭据测试让一个回调跨过原凭据到期时间，检查实选中继端口已变化，并在同一会话上完成挂起的 RPC 和新调用。测试还覆盖页面刷新、业务插件重载、回调、跨记录的二进制值、16 MiB 消息边界和背压。跨公网 NAT 拓扑与具体生产 TURN 部署需要另行验证。[端到端测试](../../link/webrtc/web/test/hosts.test.mjs) · [浏览器单元测试](../../link/webrtc/web/test/unit/channel.test.mjs) · [Go 边界测试](../../link/webrtc/records_test.go)
+
+在线授权到期回归用两个 Chromium 页面连接同一宿主中的两条 Pion 插件行。测试只给第一条连接的一端设置在线期限，再交换判定方重跑。用例从挂接时保存的游标读取两端的事件，确认到期连接两端的旧句柄都无法继续投递。第二条连接使用原句柄再次完成双向调用，PeerConnection 实例和挂接次数保持不变。

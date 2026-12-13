@@ -79,7 +79,7 @@ async function fixture(t) {
   await startRelay()
   const tokens = [randomUUID(), randomUUID()]
   const pairings = new Map()
-  async function addPair(id, turnTTL = 3600) {
+  async function addPair(id, { turnTTL = 3600, onlineUntil = [] } = {}) {
     const relayOnly = id.endsWith('relay')
     const server = processFor(process.execPath, [join(project, '../example/server.mjs')], {
       ...environment,
@@ -87,6 +87,8 @@ async function fixture(t) {
       PAIR_ID: id,
       PAIR_A_TOKEN: tokens[0],
       PAIR_B_TOKEN: tokens[1],
+      PAIR_A_ONLINE_UNTIL: onlineUntil[0],
+      PAIR_B_ONLINE_UNTIL: onlineUntil[1],
       STUN_URL: relayOnly ? '' : 'stun:127.0.0.1:' + port,
       TURN_URL: relayOnly ? 'turn:127.0.0.1:' + port + '?transport=udp' : '',
       TURN_SECRET: relayOnly ? turnSecret : '',
@@ -111,14 +113,21 @@ async function fixture(t) {
     },
   })
   stops.push(() => ff.close())
-  async function page(browser, name, member, pairId, policy, observeRotation = false) {
+  async function page(
+    browser,
+    name,
+    member,
+    pairId,
+    policy,
+    { observeRotation = false, observePeer = observeRotation, reconnect = true } = {},
+  ) {
     const url = pairings.get(pairId)
     const tab = await browser.newPage()
     tab.on('pageerror', (e) => logs.push(e.stack))
     await tab.goto(url)
     const init = async () =>
       tab.evaluate(
-        async ({ name, token, url, pairId, policy, observeRotation }) => {
+        async ({ name, token, url, pairId, policy, observeRotation, observePeer, reconnect }) => {
           const { createPageEndpoint, createWebRtcLink, httpSignaling } = await import('/link-webrtc.mjs')
           const endpoint = (window.endpoint = createPageEndpoint(name))
           endpoint.provide(name, {
@@ -127,16 +136,15 @@ async function fixture(t) {
             length: (bytes) => bytes.length,
           })
           const http = httpSignaling(url + '/signal', { headers: { Authorization: 'Bearer ' + token } })
-          let sessions = endpoint.sessions,
-            signaling = http
+          window.mounts = 0
+          const sessions = {
+            open(far) {
+              window.mounts++
+              return endpoint.sessions.open(far)
+            },
+          }
+          let signaling = http
           if (observeRotation) {
-            window.mounts = 0
-            sessions = {
-              open(far) {
-                window.mounts++
-                return endpoint.sessions.open(far)
-              },
-            }
             let renewal,
               lostReply = false
             signaling = {
@@ -157,6 +165,8 @@ async function fixture(t) {
                 return result
               },
             }
+          }
+          if (observePeer) {
             const Peer = window.RTCPeerConnection
             window.RTCPeerConnection = class extends Peer {
               constructor(config) {
@@ -168,10 +178,10 @@ async function fixture(t) {
           window.link = createWebRtcLink({
             sessions,
             signaling,
-            config: { pairId, iceTransportPolicy: policy },
+            config: { pairId, iceTransportPolicy: policy, reconnect },
           })
         },
-        { name, token: tokens[member], url, pairId, policy, observeRotation },
+        { name, token: tokens[member], url, pairId, policy, observeRotation, observePeer, reconnect },
       )
     await init()
     return {
@@ -184,33 +194,50 @@ async function fixture(t) {
       call: (service, value) => tab.evaluate(([s, v]) => endpoint.call(s, 'echo', v), [service, value]),
     }
   }
-  async function native(member, pairId, policy) {
+  function network(pairId, policy, suffix, reconnect) {
     const url = pairings.get(pairId)
-    const config = join(dir, 'rutis.json')
-    const scope = { 'app-pairing': 'private', 'rtc-control': 'private' }
-    const management = manager({ dir }, 'ui-' + policy, 'rtc-control', scope)
+    const signalingService = 'app-pairing' + suffix
+    const controlService = 'rtc-control' + suffix
+    const lifecycleService = 'rtc-life' + suffix
+    const scope = {
+      [signalingService]: 'private',
+      [controlService]: 'private',
+      [lifecycleService]: 'private',
+    }
+    const management = manager({ dir }, 'ui-' + policy + suffix, controlService, scope)
+    const life = manager({ dir }, 'life-' + policy + suffix, lifecycleService, scope)
     const rows = [
       {
-        id: 'signaling',
+        id: 'signaling' + suffix,
         name: 'go:link-webrtc-signaling',
         isolate: scope,
-        config: { service: 'app-pairing', url: url + '/signal', tokenEnv: 'TEST_PAIR_TOKEN' },
+        config: { service: signalingService, url: url + '/signal', tokenEnv: 'TEST_PAIR_TOKEN' },
       },
       {
-        id: 'network',
+        id: 'network' + suffix,
         name: 'go:link-webrtc',
         isolate: scope,
-        inject: ['app-pairing'],
+        inject: [signalingService],
         config: {
           pairId,
           iceTransportPolicy: policy,
-          signalingService: 'app-pairing',
-          controlService: 'rtc-control',
+          signalingService,
+          controlService,
+          lifecycleService,
+          reconnect,
         },
       },
-      { id: 'sensor', name: join(project, 'test/native-service.mjs') },
       { ...management.ui, name: controller },
+      { ...life.ui, name: controller },
     ]
+    return { rows, manage: management.invoke, events: (cursor = {}) => life.invoke('waitEvents', cursor) }
+  }
+  async function native(member, pairId, policy, { secondPair, reconnect = true } = {}) {
+    const config = join(dir, 'rutis.json')
+    const first = network(pairId, policy, '', reconnect)
+    const second = secondPair && network(secondPair, policy, '-b', true)
+    const row = { id: 'sensor', name: join(project, 'test/native-service.mjs') }
+    const rows = [...first.rows, ...(second?.rows ?? []), row]
     await writeFile(
       config,
       JSON.stringify({
@@ -233,7 +260,7 @@ async function fixture(t) {
           )
         ).stdout.trim() || 'null',
       )
-    return { call, proc, row: rows[2], manage: management.invoke }
+    return { call, proc, row, ...first, second }
   }
   return {
     page,
@@ -325,7 +352,7 @@ test(
           assert.equal(before.iceTransportPolicy, policy)
           assert.ok(
             !(await web.tab.evaluate(() => endpoint.remoteServices())).some((s) =>
-              ['app-pairing', 'rtc-control'].includes(s),
+              ['app-pairing', 'rtc-control', 'rtc-life'].includes(s),
             ),
           )
           await native.manage('configure', { reconnect: false })
@@ -392,13 +419,13 @@ test(
       const role = member === 0 ? 'offerer' : 'answerer'
       await t.test('in-flight RPC survives TURN rotation with ' + other + ' ' + role, async () => {
         const pairId = 'rotate-' + other + '-' + role + '-relay'
-        await e.addPair(pairId, 16)
+        await e.addPair(pairId, { turnTTL: 16 })
         const service = other === 'Firefox' ? 'bravo' : 'sensor'
         const remote =
           other === 'Firefox'
             ? await e.page(e.ff, service, member, pairId, 'relay')
             : await e.native(member, pairId, 'relay')
-        const web = await e.page(e.chrome, 'page', 1 - member, pairId, 'relay', true)
+        const web = await e.page(e.chrome, 'page', 1 - member, pairId, 'relay', { observeRotation: true })
         const diag = async () =>
           JSON.stringify([await web.status(), await web.tab.evaluate(() => window.mounts)]) + e.diagnostic()
         async function selected() {
@@ -503,3 +530,135 @@ test(
     })
   },
 )
+
+async function watchAttachment(read, pairId) {
+  const { cursor, active } = await read()
+  assert.equal(active.length, 1)
+  const [entry] = active
+  assert.ok(cursor.instance && entry.connection)
+  assert.equal(entry.grant, pairId)
+  assert.equal(entry.stage, 'attached')
+  const history = await read({ instance: cursor.instance, sequence: 0 })
+  assert.equal(history.gap, false)
+  assert.deepEqual(
+    history.events.filter((e) => e.stage === 'attached').map((e) => e.connection),
+    [entry.connection],
+  )
+  return {
+    async ended(reason) {
+      // Check the snapshot first so a missing event fails without a long poll.
+      const after = await read()
+      assert.deepEqual(after.cursor, { instance: cursor.instance, sequence: cursor.sequence + 1 })
+      const batch = await read(cursor)
+      assert.equal(batch.gap, false)
+      assert.deepEqual(batch.cursor, after.cursor)
+      assert.deepEqual(batch.active ?? [], [])
+      assert.deepEqual(batch.events, [
+        {
+          stage: 'ended',
+          connection: entry.connection,
+          grant: pairId,
+          reason,
+          sequence: batch.cursor.sequence,
+        },
+      ])
+      return batch.events[0].reason
+    },
+    async unchanged() {
+      const current = await read()
+      assert.deepEqual(current.cursor, cursor)
+      assert.deepEqual(current.active, active)
+    },
+  }
+}
+
+test('Chromium ↔ Pion online expiry with another live connection', { timeout: 120000 }, async (t) => {
+  const e = await fixture(t)
+  for (const judge of ['Chromium', 'Pion']) {
+    await t.test(judge + ' enforces its own grant', async (t) => {
+      // Two network rows in one rutis-host, two separate pages in one browser.
+      const pairA = 'expire-' + judge
+      const pairB = 'steady-' + judge
+      const deadline = Date.now() + 12000
+      const browserExpires = judge === 'Chromium'
+      const onlineUntil = []
+      onlineUntil[browserExpires ? 0 : 1] = new Date(deadline).toISOString()
+      await Promise.all([e.addPair(pairA, { onlineUntil }), e.addPair(pairB)])
+      // Only the other end sees an ordinary (retryable) transport closure.
+      // Leave retries enabled on the deciding end and on both sides of B.
+      const native = await e.native(1, pairA, 'all', { secondPair: pairB, reconnect: !browserExpires })
+      t.after(() => native.proc.stop())
+      async function connect(name, pairId, row) {
+        const web = await e.page(e.chrome, name, 0, pairId, 'all', {
+          observePeer: true,
+          reconnect: pairId === pairB || browserExpires,
+        })
+        const { tab } = web
+        t.after(() => tab.close())
+        const diag = async () => JSON.stringify(await web.status()) + e.diagnostic()
+        await until(() => tab.evaluate(() => endpoint.remoteServices().includes('sensor')), diag, 15000)
+        // Keep both original references. A fresh host lookup could silently
+        // succeed through a replacement session.
+        assert.equal(
+          await tab.evaluate((name) => {
+            window.originalPeer = peer
+            window.call = endpoint.captureCall()
+            window.received = []
+            return call('sensor', 'retain', name, (value) => {
+              received.push(value)
+              return [name, value]
+            })
+          }, name),
+          true,
+        )
+        const outgoing = (value) => tab.evaluate((v) => call('sensor', 'echo', v), value)
+        const incoming = (value) => native.call('sensor.invoke', name, value)
+        async function roundTrip(value) {
+          assert.deepEqual(await outgoing(value), ['sensor', value])
+          assert.deepEqual(await incoming(value), [name, value])
+        }
+        await roundTrip('before-' + name)
+        const browser = await watchAttachment(
+          (cursor) => tab.evaluate((c) => link.lifecycle.waitEvents(c), cursor),
+          pairId,
+        )
+        const pion = await watchAttachment(row.events, pairId)
+        return { tab, status: web.status, outgoing, incoming, roundTrip, browser, pion, diag }
+      }
+
+      const a = await connect('alpha', pairA, native)
+      const b = await connect('bravo', pairB, native.second)
+      assert.ok(Date.now() < deadline, 'both peers must attach and call before expiry')
+      await until(
+        async () =>
+          (await a.status()).phase === 'failed' && (await native.manage('status')).phase === 'failed',
+        a.diag,
+        35000,
+      )
+      assert.ok(Date.now() >= deadline)
+      for (const [status, expires] of [
+        [await a.status(), browserExpires],
+        [await native.manage('status'), !browserExpires],
+      ]) {
+        assert.equal(status.lastError, expires ? 'online-expired' : 'channel-closed')
+        assert.equal(status.retryCount, 0)
+      }
+      await assert.rejects(a.outgoing('late'), /remote service method unavailable/)
+      assert.equal(await a.incoming('late'), 'rejected')
+      await b.roundTrip('after-bravo')
+      assert.deepEqual(await native.call('sensor.received'), ['before-alpha', 'before-bravo', 'after-bravo'])
+      assert.deepEqual(await a.tab.evaluate(() => received), ['before-alpha'])
+      assert.deepEqual(await b.tab.evaluate(() => received), ['before-bravo', 'after-bravo'])
+      assert.equal(await b.tab.evaluate(() => mounts), 1)
+      assert.equal(
+        await b.tab.evaluate(() => originalPeer === peer && peer.connectionState === 'connected'),
+        true,
+      )
+      const chromiumReason = await a.browser.ended(browserExpires ? 'online-expired' : 'channel-closed')
+      const pionReason = await a.pion.ended(browserExpires ? 'transport-loss' : 'online-expired')
+      t.diagnostic(`A ended in Chromium (${chromiumReason}) and Pion (${pionReason})`)
+      await b.browser.unchanged()
+      await b.pion.unchanged()
+    })
+  }
+})

@@ -6,6 +6,7 @@ import { createPairing } from '../web/src/node/pairing.ts'
 const secrets = [process.env.PAIR_A_TOKEN, process.env.PAIR_B_TOKEN]
 if (secrets.some((x) => !x || x.length < 20) || secrets[0] === secrets[1])
   throw Error('Set distinct PAIR_A_TOKEN and PAIR_B_TOKEN (at least 20 characters each)')
+const onlineUntil = [process.env.PAIR_A_ONLINE_UNTIL, process.env.PAIR_B_ONLINE_UNTIL]
 const keys = secrets.map((x) => Buffer.from('Bearer ' + x))
 const pairId = process.env.PAIR_ID ?? 'desk-and-page'
 const turnUrl = process.env.TURN_URL
@@ -74,6 +75,8 @@ const server = createServer(async (req, res) => {
       method,
       JSON.parse(Buffer.concat(chunks).toString('utf8')),
     )
+    // Only the authenticated member sees its own online authorization deadline.
+    if (method === 'acquire' && value && onlineUntil[index]) value.onlineUntil = onlineUntil[index]
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify(value))
   } catch (e) {
