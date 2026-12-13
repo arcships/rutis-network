@@ -50,7 +50,31 @@ Run `rutis-host run server.json` and `rutis-host run client.json` in separate te
 - Instead of the three files, set `credentialService` to a local service name. Include the name in the link row’s `inject` and give it the same private `isolate` label on the provider and link rows. The service returns `{ca, cert, key}` as PEM bytes from `acquire("dial")` on each dial attempt or `acquire("listen")` on each incoming TLS handshake. File-based listeners read once per bind. Reload that row to rotate files.
 - Missing files, a late listener or a dropped connection cause retries from 500 ms to 30 s. Check `invalid-credentials` for local PEM or provider problems and `certificate-rejected` for a failed server chain or name check. Confirm the UDP route on timeouts. A row unload cancels its attempts and closes its connections.
 - Optional [local lifecycle controls](../lifecycle/README.md) use `lifecycleService` in a private scope. Each verified peer’s grant is `spki:` followed by the lowercase SHA-256 hex digest of its leaf certificate’s SubjectPublicKeyInfo. The peer supplies its own session identity in Hello. The listener handles up to 32 clients including pending stream introductions. The Go SDK exposes one addressable session handle per row and does not replace peers with the same ID.
-- [#105](https://github.com/arcships/rutis-network/issues/105) tracks independent-peer RPC, multi-peer revocation acceptance and packaged installation.
+
+## Call a separate quic-go program
+
+The [example runtime](example/peer/main.go) uses quic-go directly for TLS, stream setup and framing. It passes newline-delimited messages to the Go SDK’s `advanced.ServeConn`. The runtime serves one connection and provides a `quic-echo` plugin. Build it outside the host’s plugin directory.
+
+```sh
+go build -o ./peer ./example/peer
+```
+
+Use the same PEM files as above. Run one pair at a time, starting the listener first. Use separate terminals for the host and peer. Add the indicated second row to the host’s `rows` array before startup.
+
+| Host command | Extra host row | Independent peer command |
+| --- | --- | --- |
+| `rutis-host run server.json` | `{"id":"remote","name":"in:quic-echo"}` | `./peer -cert client.pem -key client.key` |
+| `rutis-host run client.json` | `{"id":"remote","name":"out:quic-echo"}` | `./peer -listen -cert server.pem -key server.key` |
+
+Call `rutis-host call --config server.json echo.reply '"hello"'` or substitute `client.json` for the second pair. The reply contains the message and the peer process ID. The program defaults to `127.0.0.1:7443`, `ca.pem` and server name `localhost`. Override them with `-address`, `-ca` and `-server-name`.
+
+## Verify interoperability and installation
+
+Run `npm ci --prefix link/tcp/node` from the repository root before the following checks.
+
+- `make integration-quic` checks RPC with the standalone program in both roles. The [revocation test](test/revoke.mjs) also connects two clients with different keys to a single listener. It revokes A, observes a rejected retry with the old key, then replaces A’s key pair without reloading the row. B keeps the original connection and continues to call services in both directions.
+- `scripts/test-quic-archive.sh --candidate` builds a candidate archive on macOS or Linux, verifies its checksum and runs the installed binary in two real hosts. For downloaded archives and `SHA256SUMS`, use `scripts/test-quic-archive.sh /path/to/assets v0.1.0` with the actual tag version.
+- The `link/quic/v*` release workflow builds archives for Linux and macOS on amd64 and arm64, and Windows on amd64. It runs the installed-host test on Linux/amd64 before publication.
 
 ## Wire agreement for an independent peer
 
@@ -59,4 +83,4 @@ Run `rutis-host run server.json` and `rutis-host run client.json` in separate te
 3. After the response, both directions carry the same frames. A four-byte unsigned big-endian payload length precedes exactly that many bytes, up to 16 MiB. Empty payloads are valid. A reader waits for a complete frame and processes it before reading the next. An oversized length or truncated frame terminates the session. The rutis session provides Hello and RPC.
 4. EOF, stream reset and QUIC connection closure end this session in both directions. A local close ends its dedicated connection with QUIC application code 0. An invalid stream introduction closes it with code 1.
 
-Run `go test -race ./...` from this directory. A separate quic-go endpoint constructs its stream and bytes directly, exchanging data in each role. Tests also cover ALPN mismatch, missing client certificate and an untrusted server. [QUIC v1](https://www.rfc-editor.org/rfc/rfc9000.html) · [TLS for QUIC](https://www.rfc-editor.org/rfc/rfc9001.html) · [Frame bridge](../tcp/bridge.go)
+Run `go test -race ./...` from this directory. A separate quic-go endpoint constructs its stream and bytes directly, exchanging data in each role. Tests also cover ALPN mismatch, missing client certificates, untrusted servers, ordered frames, over-limit lengths and send backpressure with a 4 KiB QUIC receive window. [QUIC v1](https://www.rfc-editor.org/rfc/rfc9000.html) · [TLS for QUIC](https://www.rfc-editor.org/rfc/rfc9001.html) · [Frame bridge](../tcp/bridge.go)

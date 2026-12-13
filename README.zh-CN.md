@@ -31,6 +31,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | 两个宿主都只能出站，可以访问云中继 | 两端主动连接同一区域的 gRPC 中继。[部署和故障切换](docs/guide/grpc-cloud.md) |
 | Go 云服务已经提供 gRPC 接口 | 将插件嵌入云服务，复用已有的监听端口。[gRPC](docs/design/07-link-grpc.md) |
 | 内网服务已经使用 Cloudflare Tunnel | 通过已有的命名隧道和 Cloudflare Access 接入。[Cloudflare Tunnel](docs/design/05-cloudflare-plugin-control.md) |
+| 原生应用使用标准 QUIC 库 | 用双向 TLS 和可靠流连接。[原生 QUIC 与独立对端示例](link/quic/README.zh-CN.md) |
 | 两端通过 Peer ID 识别对方 | 使用 Go 版 libp2p，通过 QUIC 直连或指定中继。[libp2p](docs/design/09-p2p-plugins.md) |
 | 在本机连接两个宿主，或已有 TCP 转发通道 | 使用双向 TLS 认证建立连接。[TCP](docs/design/06-link-tcp-integration.md) |
 | 多个局域网成员需要组成环、树或网状网络 | 从 mDNS 连接说明中选邻居，并为每条边指定唯一拨号方。[Go 组网插件与环形示例](group/peer/README.zh-CN.md) |
@@ -52,6 +53,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | RCP | [v0.2.0](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.0) | 0.25.1 | Go、Kotlin、Swift 三组配对，桌面及 Android/iOS 模拟器均通过直连、中继双向 RPC。 |
 | RCP | [v0.2.1](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.1) | 0.25.2 | Go、Kotlin、Swift 在桌面和 Android/iOS 模拟器上通过 12 个直连或中继双向 RPC 场景，以及 8 个撤权与进程重启场景。[验收记录](https://github.com/arcships/rutis-network/pull/112) |
 | TCP、WSS、gRPC | v0.3.0、v0.3.0、v0.4.0 | 0.23.0 | Linux 原生 rutis 宿主加载 Go 插件。[集成测试](https://github.com/arcships/rutis-network/actions/workflows/integration.yml) |
+| 原生 QUIC | v0.1.0 候选版 | 0.23.0 | 独立 quic-go 对端与 rutis-host 互换角色。归档安装验收覆盖 macOS arm64、Linux arm64 和模拟的 Linux amd64。[验收方法](link/quic/README.zh-CN.md) |
 | WebRTC | v0.2.1 | 0.23.0 | Linux 上的 Go/Pion、Chromium 和 Firefox 浏览器端点。[集成测试](link/webrtc/web) |
 | SSH、Tailscale、Cloudflared、libp2p | v0.2.1、v0.3.0、v0.2.1、v0.2.1 | 0.23.0 | Go 适配器，各角色及外部服务的验证范围见[逐项验收记录](https://github.com/arcships/rutis-network/issues/47#issuecomment-7301167221)。 |
 | mDNS、peer group | 均为 v0.1.2 | 0.23.0 | macOS 上的三个原生宿主，通过 mDNS 和 TCP/mTLS 组网。[环形组网测试](group/peer/test/ring.test.mjs) |

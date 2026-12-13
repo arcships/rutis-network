@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'link/tcp/v*'
+      - 'link/quic/v*'
       - 'link/ssh/v*'
       - 'link/tailscale/v*'
       - 'link/cloudflared/v*'
@@ -44,7 +45,7 @@ jobs:
           go-version-file: .go-version
           cache: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: startsWith(github.ref_name, 'link/webrtc/') || startsWith(github.ref_name, 'link/tcp/')
+        if: startsWith(github.ref_name, 'link/webrtc/') || startsWith(github.ref_name, 'link/tcp/') || startsWith(github.ref_name, 'link/quic/')
         with:
           node-version: '22.18.0'
       - name: Pack the WebRTC browser module at the tag version
@@ -91,6 +92,11 @@ jobs:
           cd "$RUNNER_TEMP/assets"
           mv "$RUNNER_TEMP/$FILENAME" .
           sha256sum "$FILENAME" >> SHA256SUMS
+      - name: Load the Linux QUIC archive in stock hosts
+        if: startsWith(github.ref_name, 'link/quic/')
+        run: |
+          npm ci --prefix link/tcp/node
+          scripts/test-quic-archive.sh "$RUNNER_TEMP/assets" "${GITHUB_REF_NAME##*/}"
       - name: Load the Linux TCP archive in stock hosts
         if: startsWith(github.ref_name, 'link/tcp/')
         run: |
@@ -142,6 +148,8 @@ jobs:
               notes+=" Browser projects can install the separate .tgz with npm install."
             elif [[ ${GITHUB_REF_NAME%/*} == link/rcp ]]; then
               notes+=" The mobile archive includes the JVM JARs, Android AARs, Gradle sources and both local Swift packages. The host adapters target rutis 0.25.2. For Kotlin-to-Swift RPC, enable servicesOnly on both RutisApp instances."
+            elif [[ ${GITHUB_REF_NAME%/*} == link/quic ]]; then
+              notes+=" The link-quic binary provides both dial and listen roles. Verified with rutis-host 0.23.0 on Linux/amd64. See the [mTLS configuration](https://github.com/$GH_REPO/blob/$GITHUB_SHA/link/quic/README.md)."
             elif [[ ${GITHUB_REF_NAME%/*} == link/grpc ]]; then
               notes+=" The bin/ directory contains the standalone grpc-cloud directory and relay executable."
             fi

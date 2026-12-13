@@ -31,6 +31,7 @@ The operator maintains one admission rule. The application decides which service
 | Two hosts can only dial out and have access to a cloud relay | Pair the hosts through a regional gRPC relay. [Deployment and failover](docs/guide/grpc-cloud.en.md) |
 | A Go cloud service already exposes a gRPC endpoint | Embed the plugin in the service and reuse its listener. [gRPC](docs/design/07-link-grpc.en.md) |
 | An internal service already uses Cloudflare Tunnel | Connect through the existing named tunnel and Cloudflare Access. [Cloudflare Tunnel](docs/design/05-cloudflare-plugin-control.en.md) |
+| A native application uses a standard QUIC library | Use mutual TLS and a reliable stream. [Native QUIC and standalone example](link/quic/README.md) |
 | Each peer identifies the other by Peer ID | Use Go libp2p over a direct QUIC connection or a designated relay. [libp2p](docs/design/09-p2p-plugins.en.md) |
 | You want to connect two local hosts or use an existing TCP forward | Connect with mutual TLS. [TCP](docs/design/06-link-tcp-integration.en.md) |
 | Multiple LAN members should form a ring, tree or mesh | Select neighbors from mDNS connection descriptions and assign one dialer per edge. [Go group plugin and ring example](group/peer/README.md) |
@@ -52,6 +53,7 @@ The modules release independently. These builds use session protocol 5 and plugi
 | RCP | [v0.2.0](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.0) | 0.25.1 | Go, Kotlin and Swift. All three pairs passed bidirectional RPC over direct and relay on desktop and the Android/iOS simulators. |
 | RCP | [v0.2.1](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.1) | 0.25.2 | Go, Kotlin and Swift passed 12 bidirectional RPC cases over direct and relay connections on desktop and the Android/iOS simulators, plus 8 revocation and restart cases. [Acceptance results](https://github.com/arcships/rutis-network/pull/112) |
 | TCP, WSS, gRPC | v0.3.0, v0.3.0, v0.4.0 | 0.23.0 | Native rutis hosts on Linux with Go plugins. [Transport integration](https://github.com/arcships/rutis-network/actions/workflows/integration.yml) |
+| Native QUIC | v0.1.0 candidate | 0.23.0 | Standalone quic-go peer and rutis-host in both roles. Installed archives exercised on macOS arm64 and Linux arm64 and amd64 (emulated). [Acceptance tests](link/quic/README.md) |
 | WebRTC | v0.2.1 | 0.23.0 | Go/Pion and browser endpoints on Linux, Chromium and Firefox. [Integration suite](link/webrtc/web) |
 | SSH, Tailscale, Cloudflared, libp2p | v0.2.1, v0.3.0, v0.2.1, v0.2.1 | 0.23.0 | Go adapters. See individual lifecycle results for the tested roles and external services. [Acceptance record](https://github.com/arcships/rutis-network/issues/47#issuecomment-7301167221) |
 | mDNS, peer group | v0.1.2 each | 0.23.0 | Three native hosts on macOS using mDNS and TCP/mTLS. [Ring test](group/peer/test/ring.test.mjs) |
