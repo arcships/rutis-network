@@ -77,6 +77,9 @@ test(
     const second = await startHost(env, 'second', [
       row('dial', 'go:link-tcp-dial', { ...policy, port: Number(local), reconnect: true }),
     ])
+    // The Go listener can already dial back to the desktop witness
+    // while the device's Node runtime is still loading its own service.
+    await first.waitFor(/device: running/)
     await Promise.all([first.call(marker, 1), second.call(marker, 2)])
     const devicePid = JSON.parse((await first.rootCall('routed-marker.pid')).stdout)
     const remotePid = async () => JSON.parse((await desktop.rootCall('routed-marker.pid')).stdout)
