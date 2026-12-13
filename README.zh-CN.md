@@ -32,6 +32,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | Swift 应用内嵌可信页面 | 通过 [WKWebView](link/webkit/README.zh-CN.md) 接入主 frame，从 Swift 主动调用页面服务。 |
 | 一部分程序运行在浏览器里 | 让网页与原生宿主或另一个网页双向调用服务。[WebRTC](docs/design/08-link-webrtc.md) |
 | 两个宿主都只能出站，可以访问云中继 | 两端主动连接同一区域的 gRPC 中继。[部署和故障切换](docs/guide/grpc-cloud.md) |
+| 设备通过现有 MQTT broker 收发消息 | 用 [MQTT 5 服务](protocol/mqtt/README.zh-CN.md) 订阅设备读数、发布命令并接收执行回复。 |
 | Go 云服务已经提供 gRPC 接口 | 将插件嵌入云服务，复用已有的监听端口。[gRPC](docs/design/07-link-grpc.md) |
 | 内网服务已经使用 Cloudflare Tunnel | 通过已有的命名隧道和 Cloudflare Access 接入。[Cloudflare Tunnel](docs/design/05-cloudflare-plugin-control.md) |
 | 原生应用使用标准 QUIC 库 | 用双向 TLS 和可靠流连接。[原生 QUIC 与独立对端示例](link/quic/README.zh-CN.md) |
