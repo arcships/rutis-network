@@ -1,17 +1,57 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
+import { execFile } from 'node:child_process'
 import { once } from 'node:events'
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
-import { chromium } from '../../webrtc/web/node_modules/playwright/index.mjs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { chromium } from 'playwright'
+
+const exec = promisify(execFile)
+
+// Exercise only the installed public entries, including their declaration files.
+async function install(t) {
+  const cwd = await mkdtemp(join(tmpdir(), 'rutis-page-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  await writeFile(join(cwd, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
+  const archives = []
+  for (const dir of ['../../page/', '../']) {
+    const { stdout } = await exec('npm', ['pack', '--json', '--pack-destination', cwd], {
+      cwd: new URL(dir, import.meta.url),
+    })
+    archives.push(join(cwd, JSON.parse(stdout)[0].filename))
+  }
+  await exec('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', ...archives], {
+    cwd,
+  })
+  await copyFile(new URL('consumer.ts', import.meta.url), join(cwd, 'consumer.ts'))
+  await exec(
+    process.execPath,
+    [
+      fileURLToPath(import.meta.resolve('typescript/bin/tsc')),
+      '--strict',
+      '--module',
+      'NodeNext',
+      '--target',
+      'ES2022',
+      'consumer.ts',
+    ],
+    { cwd },
+  )
+  return import(pathToFileURL(join(cwd, 'consumer.js')))
+}
 
 test(
   'Worker and iframe run the same RPC service across separate port lifetimes',
   { timeout: 40000 },
   async (t) => {
+    const { pageModule, portModule } = await install(t)
     const files = new Map([
-      ['/endpoint.mjs', new URL('../../webrtc/web/dist/link-webrtc.mjs', import.meta.url)],
-      ['/port.mjs', new URL('../dist/port.js', import.meta.url)],
+      ['/endpoint.mjs', pageModule],
+      ['/port.mjs', portModule],
       ['/peer.mjs', new URL('browser/peer.mjs', import.meta.url)],
       ['/child.mjs', new URL('browser/child.mjs', import.meta.url)],
     ])

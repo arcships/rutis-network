@@ -74,10 +74,10 @@ jobs:
         working-directory: ${{ matrix.suite.package }}
         run: |
           npm ci
-          node_modules/.bin/rutis-host --version
+          if [[ "$TRANSPORT" != messageport ]]; then node_modules/.bin/rutis-host --version; fi
       - name: Install browsers for the selected integration suite
         if: matrix.suite.transport == 'webrtc' || matrix.suite.transport == 'messageport'
-        working-directory: link/webrtc/web
+        working-directory: ${{ matrix.suite.package }}
         shell: bash
         run: |
           browsers=(chromium)

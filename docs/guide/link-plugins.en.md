@@ -63,6 +63,10 @@ A profile may select `hostKeySHA256` with the complete OpenSSH `SHA256:…` fing
 
 `go:link-ssh-dial` reaches a target listener through SSH. To use a VPS relay, the receiving host can run `go:link-ssh-listen` to accept rutis sessions on a remote loopback bind or `go:link-ssh-tunnel` to forward incoming streams to an existing TCP service. Both endpoints dial the existing SSH port on the VPS. Each row provides its own configuration, start, stop, status and reconnect controls. [Host configuration, controls and tests](../design/03-link-ssh.en.md)
 
+## Page endpoints and MessagePort
+
+For a Worker or iframe, attach a fresh, admitted port with `attachMessagePort(port, endpoint.sessions)`. Create one endpoint per session with `createPageEndpoint(id)` from `@arcships/rutis-page-endpoint`. The host checks the destination and closes the old link on navigation or teardown. WebRTC callers can keep importing the same function from `@arcships/rutis-link-webrtc`. [Build and install from source](../../link/page/README.md) · [Port protocol and browser tests](../../link/messageport/README.md)
+
 ## WebRTC browser and native connections
 
 Revoke the public `pairId` to interrupt negotiation or an active pairing. Use the Go row service or the browser's `link.lifecycle`. Call `link.unload()` when disposing the browser row. TURN renewal and route changes retain the current grant. Reauthorize and start the row to connect again. [Local controls and cursors](../../link/lifecycle/README.md)

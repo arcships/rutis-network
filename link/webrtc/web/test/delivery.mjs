@@ -38,6 +38,11 @@ async function echo(pages, tokens, expected) {
 test('live browser RPC and signaling reload after source edits', async (t) => {
   const { root, dir, env, settings, tokens, browser } = await setup(t)
   await cp(join(project, '../../../tsconfig.base.json'), join(root, 'tsconfig.base.json'))
+  await cp(join(project, '../../lifecycle/js'), join(root, 'link/lifecycle/js'), { recursive: true })
+  const pageProject = join(root, 'link/page')
+  for (const name of ['src', 'scripts', 'package.json']) {
+    await cp(join(project, '../../page', name), join(pageProject, name), { recursive: true })
+  }
   const web = join(dir, 'web')
   await mkdir(web)
   for (const name of [
@@ -60,7 +65,7 @@ test('live browser RPC and signaling reload after source edits', async (t) => {
   await Promise.all(pages.map((page) => page.goto(url, { waitUntil: 'domcontentloaded' })))
   await echo(pages, tokens, ['page-1', 'hello'])
 
-  const source = join(web, 'src/browser/endpoint.ts')
+  const source = join(pageProject, 'src/endpoint.ts')
   const original = await readFile(source, 'utf8')
   const good = await (await fetch(url + '/link-webrtc.mjs')).text()
   await writeFile(source, original + '\nconst invalid = ;\n')

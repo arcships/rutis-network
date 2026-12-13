@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { test } from 'vitest'
+import test from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 import { createRequire } from 'node:module'
-import { createPageEndpoint } from '../../src/browser/endpoint.ts'
+import { createPageEndpoint } from '../dist/page.mjs'
 import { dirname, join } from 'node:path'
 
-// Load the stock peer through Node, outside the browser aliases used for the page.
+// Load the stock peer through Node, outside the bundled page runtime.
 const require = createRequire(import.meta.url)
 const runtime = dirname(require.resolve('@arcships/rutis-runtime/package.json'))
 const { Session } = require(join(runtime, 'src/session.mjs'))
@@ -21,7 +21,7 @@ function connect(t, left, right) {
   }
   a = left.sessions.open({ send: (bytes) => forward('left', bytes, b), close: () => b.end() })
   b = right.sessions.open({ send: (bytes) => forward('right', bytes, a), close: () => a.end() })
-  t.onTestFinished(() => {
+  t.after(() => {
     a.end()
     b.end()
   })
@@ -119,7 +119,7 @@ test('a stock protocol-5 object reference can publish and withdraw methods', asy
     send: (b) => peer.receive(decode(decoder.decode(b))),
     close: () => peer.close(),
   })
-  t.onTestFinished(() => {
+  t.after(() => {
     near.end()
     peer.close()
   })

@@ -23,6 +23,3 @@ declare module 'rutis-session-v5' {
     callFunctionAsync(fn: Function, args: unknown[]): Promise<unknown>
   }
 }
-declare module 'buffer/' {
-  export { Buffer } from 'buffer'
-}

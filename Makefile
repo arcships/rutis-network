@@ -99,7 +99,5 @@ integration-rcp-candidate:
 
 .PHONY: integration-messageport
 integration-messageport:
-	npm ci --prefix link/messageport
-	npm run build --prefix link/messageport
-	npm run build --prefix link/webrtc/web
+	npm ci --prefix link/page
 	node --test link/messageport/test/browser.mjs

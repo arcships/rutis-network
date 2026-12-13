@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "verbatimModuleSyntax": true,
+    "lib": ["ES2024", "DOM"],
+    "types": [],
+    "rootDir": "src"
+  },
+  "include": ["src"]
+}

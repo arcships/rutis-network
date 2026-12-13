@@ -173,7 +173,7 @@ Transport closure ends the local session once. Session closure closes the channe
 
 ## Browser endpoint and verification
 
-The page endpoint reuses the session and codec modules from the pinned `@arcships/rutis-runtime@0.23.0` with a build-time browser platform binding. Pages explicitly export asynchronous services with `provide`. They support method calls, callbacks, binary values and service withdrawal. Requalify these modules and their protocol when upgrading rutis. The native and browser transports deliver the same wire records. [Page endpoint](../../link/webrtc/web/src/browser/endpoint.ts) · [Browser build](../../link/webrtc/web/tsdown.config.mjs)
+The page endpoint reuses the session and codec modules from the pinned `@arcships/rutis-runtime@0.23.0` with a build-time browser platform binding. Pages explicitly export asynchronous services with `provide`. They support method calls, callbacks, binary values and service withdrawal. Requalify these modules and their protocol when upgrading rutis. The native and browser transports deliver the same wire records. [Page endpoint](../../link/page/src/endpoint.ts) · [Browser build](../../link/webrtc/web/tsdown.config.mjs)
 
 ```sh
 cd link/webrtc
@@ -183,6 +183,6 @@ npm test --prefix web
 go test -race ./...
 ```
 
-From `link/webrtc/web`, run `npm run test:unit` for the channel, pairing and page endpoint tests in Vitest. `npm run test:integration` builds the package and runs host, browser and TURN cases with the Node test runner. `npm test` runs both.
+Run `npm run test:unit` in `link/page` for the [standalone endpoint](../../link/page/README.md), and in `link/webrtc/web` for channel and pairing tests. In `link/webrtc/web`, `npm run test:integration` builds the package and runs host, browser and TURN cases with the Node test runner. `npm test` runs both.
 
 The integration tests run stock rutis-host 0.23, Chromium, Firefox and a real loopback STUN/TURN server. Each endpoint combination exercises direct and forced-relay paths, checks both selected routes and makes bidirectional RPCs. The relay tests stop the TURN process, wait for service withdrawal, restart TURN on the same port and call again. Short-lived credential tests hold a callback across expiry, verify a new selected relay allocation and complete both the pending RPC and a new call on the same session. Coverage also includes page refresh, business-plugin reload, callbacks, binary values spanning records, the 16 MiB message boundary and backpressure. Public NAT topologies and production TURN deployments require separate validation. [Integration tests](../../link/webrtc/web/test/hosts.test.mjs) · [Browser unit tests](../../link/webrtc/web/test/unit/channel.test.mjs) · [Go boundary tests](../../link/webrtc/records_test.go)
