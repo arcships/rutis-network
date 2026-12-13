@@ -1,0 +1,24 @@
+{
+  "originHash" : "34f559910e19d540fa4852474002410bf89e25d4d7a811358b60436887103701",
+  "pins" : [
+    {
+      "identity" : "rutis",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/arcships/rutis.git",
+      "state" : {
+        "revision" : "9ea3074d784fa3e5723ddd6c08db3bbb44d411ff",
+        "version" : "0.25.2"
+      }
+    },
+    {
+      "identity" : "swift-syntax",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftlang/swift-syntax.git",
+      "state" : {
+        "revision" : "79e4b74a295b6eb74a8b585e3a39d29e70c1dbd1",
+        "version" : "603.0.2"
+      }
+    }
+  ],
+  "version" : 3
+}

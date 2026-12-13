@@ -1,13 +1,10 @@
 import { createPageEndpoint } from '/endpoint.mjs'
 import { attachMessagePort } from '/port.mjs'
+import { provideServices } from './services.mjs'
 
 export function mount(id, port, options) {
   const endpoint = createPageEndpoint(id, options)
-  endpoint.provide(id, {
-    echo: (value) => id + '/' + value,
-    roundTrip: (peer, value) => endpoint.call(peer, 'echo', value),
-    knows: (name) => endpoint.remoteServices().includes(name),
-  })
+  provideServices(endpoint, id)
   const counts = { received: 0, ended: 0 }
   const link = attachMessagePort(port, {
     open(far) {

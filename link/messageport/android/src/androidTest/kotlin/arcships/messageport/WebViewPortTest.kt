@@ -53,7 +53,7 @@ private class Document {
                     val url = request.url
                     val name = url.lastPathSegment
                     if (url.scheme != origin.scheme || url.authority != origin.authority ||
-                        name !in setOf("index.html", "peer.mjs", "port.mjs", "endpoint.mjs")
+                        name !in setOf("index.html", "peer.mjs", "services.mjs", "port.mjs", "endpoint.mjs")
                     ) return WebResourceResponse("text/plain", "utf-8", null)
                     val type = if (name == "index.html") "text/html" else "application/javascript"
                     return WebResourceResponse(type, "utf-8", instrumentation.context.assets.open(name!!))

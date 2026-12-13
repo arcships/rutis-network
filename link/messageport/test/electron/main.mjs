@@ -107,6 +107,7 @@ async function run() {
   const files = new Map([
     ['/renderer.mjs', new URL('renderer.mjs', import.meta.url)],
     ['/peer.mjs', new URL('peer.mjs', import.meta.url)],
+    ['/services.mjs', new URL('services.mjs', import.meta.url)],
     ['/endpoint.mjs', new URL(import.meta.resolve('@arcships/rutis-page-endpoint'))],
     ['/port.mjs', new URL(import.meta.resolve('@arcships/rutis-link-messageport'))],
   ])

@@ -31,7 +31,7 @@ dependencies {
 val stagePage by tasks.registering(Sync::class) {
     from("../../page/dist/page.mjs") { rename { "endpoint.mjs" } }
     from("../dist/port.js") { rename { "port.mjs" } }
-    from("../test/browser/peer.mjs")
+    from("../test/browser/peer.mjs", "../test/browser/services.mjs")
     into(layout.buildDirectory.dir("page-assets"))
     doFirst {
         check(inputs.files.files.all { it.isFile }) { "Build link/page and link/messageport first" }
