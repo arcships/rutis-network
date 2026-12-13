@@ -77,6 +77,12 @@ The [Electron main process](../../link/messageport/README.md) accepts `MessagePo
 
 For a Worker or iframe, attach a fresh, admitted port with `attachMessagePort(port, endpoint.sessions)`. Create one endpoint per session with `createPageEndpoint(id)` from `@arcships/rutis-page-endpoint`. The host checks the destination and closes the old link on navigation or teardown. WebRTC callers can keep importing the same function from `@arcships/rutis-link-webrtc`. [Build and install from source](../../link/page/README.md) · [Port protocol and browser tests](../../link/messageport/README.md)
 
+## WKWebView
+
+Install one [Swift bridge](../../link/webkit/README.md) per view before loading the trusted page. Reserve the `rutis` handler and a dedicated user content controller. Configure the exact origin and the expected page ID. Only the main frame at that origin can open a session.
+
+Build the [page adapter](../../link/webkit/web/README.md) from source. Register services on `createPageEndpoint('page', { servicesOnly: true })` and pass its `sessions` to `attachWebKit`. Swift can publish updates before the page makes a call. Navigation closes that document's session. Await `bridge.close()` before discarding the view.
+
 ## WebRTC browser and native connections
 
 Revoke the public `pairId` to interrupt negotiation or an active pairing. Use the Go row service or the browser's `link.lifecycle`. Call `link.unload()` when disposing the browser row. TURN renewal and route changes retain the current grant. Reauthorize and start the row to connect again. [Local controls and cursors](../../link/lifecycle/README.md)

@@ -28,6 +28,7 @@ The operator maintains one admission rule. The application decides which service
 | Nodes already share a tailnet | Discover workers by tag or connect to one node by name. [Tailscale](docs/design/04-link-tailscale.en.md) |
 | You have SSH access, or both ends can log in to the same VPS | Use the existing SSH endpoint or set up a reverse connection through the VPS. [SSH](docs/design/03-link-ssh.en.md) |
 | A host can hand an approved document or Worker a port | Use [MessagePort](link/messageport/README.md) with a shared page endpoint in a Worker, iframe, Electron renderer or Android WebView. |
+| A Swift app embeds a trusted web page | Connect the main frame with [WKWebView](link/webkit/README.md) and call page services from Swift. |
 | Part of the application runs in a browser | Make calls in both directions between a page and a native host or another page. [WebRTC](docs/design/08-link-webrtc.en.md) |
 | Two hosts can only dial out and have access to a cloud relay | Pair the hosts through a regional gRPC relay. [Deployment and failover](docs/guide/grpc-cloud.en.md) |
 | A Go cloud service already exposes a gRPC endpoint | Embed the plugin in the service and reuse its listener. [gRPC](docs/design/07-link-grpc.en.md) |

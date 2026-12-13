@@ -1,0 +1,41 @@
+name: WebKit
+on:
+  pull_request:
+    paths:
+      - 'link/webkit/**'
+      - 'link/page/**'
+      - 'link/messageport/test/browser/services.mjs'
+      - 'scripts/test-webkit.sh'
+      - '.github/workflows/webkit.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'link/webkit/**'
+      - 'link/page/**'
+      - 'link/messageport/test/browser/services.mjs'
+      - 'scripts/test-webkit.sh'
+      - '.github/workflows/webkit.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webkit-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  webkit:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.18.0
+      - run: npm ci --prefix link/page
+      - run: npm ci --prefix link/webkit/web
+      - run: npm run test:unit --prefix link/webkit/web
+      - name: Test the installed page packages in WKWebView
+        run: scripts/test-webkit.sh
+      - name: Build the Swift library for iOS
+        run: swift build --package-path link/webkit -c release --target RutisWebKit --triple arm64-apple-ios17.0 --sdk "$(xcrun --sdk iphoneos --show-sdk-path)"

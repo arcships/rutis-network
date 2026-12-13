@@ -28,6 +28,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | 节点已经在同一个 Tailscale 网络里 | 按标签自动发现一组节点，或按名称连接指定节点。[Tailscale](docs/design/04-link-tailscale.md) |
 | 已有 SSH 入口，或两端都能登录同一台 VPS | 沿用 SSH 入口，或通过 VPS 反向接入。[SSH](docs/design/03-link-ssh.md) |
 | 宿主可向已准入的文档或 Worker 交付端口 | 通过 [MessagePort](link/messageport/README.zh-CN.md) 在 Worker、iframe、Electron 渲染进程和 Android WebView 中共用页面端点。 |
+| Swift 应用内嵌可信页面 | 通过 [WKWebView](link/webkit/README.zh-CN.md) 接入主 frame，从 Swift 主动调用页面服务。 |
 | 一部分程序运行在浏览器里 | 让网页与原生宿主或另一个网页双向调用服务。[WebRTC](docs/design/08-link-webrtc.md) |
 | 两个宿主都只能出站，可以访问云中继 | 两端主动连接同一区域的 gRPC 中继。[部署和故障切换](docs/guide/grpc-cloud.md) |
 | Go 云服务已经提供 gRPC 接口 | 将插件嵌入云服务，复用已有的监听端口。[gRPC](docs/design/07-link-grpc.md) |

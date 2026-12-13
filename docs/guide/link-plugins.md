@@ -77,6 +77,12 @@ npm install ./arcships-rutis-page-endpoint-0.1.0.tgz ./arcships-rutis-link-messa
 
 Worker 或 iframe 通过 `attachMessagePort(port, endpoint.sessions)` 挂接新的已准入端口。每个会话调用 `@arcships/rutis-page-endpoint` 中的 `createPageEndpoint(id)` 创建独立端点。宿主核对交付目标，在导航或销毁时关闭旧连接。已有 WebRTC 调用方可继续从 `@arcships/rutis-link-webrtc` 导入同名函数。[源码构建和安装](../../link/page/README.zh-CN.md) · [端口协议和浏览器验收](../../link/messageport/README.zh-CN.md)
 
+## WKWebView
+
+首次加载可信页面前，为每个视图安装一个 [Swift 桥接器](../../link/webkit/README.zh-CN.md)，使用独立的内容控制器并预留 `rutis` 处理器名。配置准确的来源和预期页面 ID，仅允许该来源的主 frame 打开会话。
+
+从源码构建[页面适配器](../../link/webkit/web/README.zh-CN.md)。用 `createPageEndpoint('page', { servicesOnly: true })` 创建端点，注册服务后将 `sessions` 传给 `attachWebKit`。页面发起首次调用前，Swift 就能主动推送更新。导航会关闭旧文档的会话，销毁视图前执行 `await bridge.close()`。
+
 ## WebRTC 浏览器与原生连接
 
 使用 `pairId` 主动撤销在线或协商中的配对。Go 使用行服务，浏览器使用 `link.lifecycle`，销毁浏览器实例时调用 `link.unload()`。网络路由改变和 TURN 续期沿用本次授权，撤销后重新授权并显式启动可发起新连接。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)
