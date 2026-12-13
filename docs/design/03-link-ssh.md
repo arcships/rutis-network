@@ -142,7 +142,9 @@ B 在前面的拨号配置中使用 `sshAddress: "vps.example.com:22"`、`target
 ```sh
 go -C link/ssh test -race ./...
 npm ci --prefix link/tcp/node
-node --test link/ssh/test/*.mjs
+make integration-ssh
 ```
+
+隔离测试在撤权前后保留两组双向 RPC 句柄。监听端的一条外层 `forwarding` 连接承载两条内层 `attached` 连接，分别按客户端证书授权。撤销 A 只结束 A 的会话。A 重试时必须在挂接前被拒绝，B 仍使用原句柄和原隧道通信。
 
 已有的外部 OpenSSH 反向转发仍可搭配 TCP 插件使用。如需在 VPS 上通过 SSH 命令直接启动 rutis 端点，stdio 命令或 subsystem 属于后续模式。[反向转发指南](../guide/link-plugins.md)

@@ -150,7 +150,11 @@ for (const mode of ['listen', 'tunnel']) {
         const other = await startHost(env, 'island', [dial])
         await other.call(mode)
         await ui.until((s) => s.connections === 2)
-        await other.rootCall('rutis/loader.remove', ['wire'])
+        // Remove the reconnecting row from the host's desired configuration
+        // and wait for unload before interrupting the shared listener.
+        const offset = other.output().length
+        await other.reload([])
+        await other.waitFor(/wire: (?:removed|unloaded|stopped)/, offset)
         await ui.until((s) => s.connections === 1)
         await peer.call(mode, 37)
       }
