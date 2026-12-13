@@ -142,7 +142,9 @@ Run the following from the repository root. Host tests need Node 22.18+, OpenSSL
 ```sh
 go -C link/ssh test -race ./...
 npm ci --prefix link/tcp/node
-node --test link/ssh/test/*.mjs
+make integration-ssh
 ```
+
+The isolation test holds the same two pairs of RPC handles across revocation. On the listener, one outer `forwarding` connection carries two inner `attached` connections with distinct certificate grants. Revoking A ends only its session. Retrying A must fail before attachment while B keeps its original handles and the same outer tunnel.
 
 Existing external OpenSSH reverse forwards can carry the TCP plugin. Starting a rutis endpoint on the VPS through an SSH command would require a dedicated stdio command or subsystem in a future mode. [Reverse forwarding guide](../guide/link-plugins.en.md)

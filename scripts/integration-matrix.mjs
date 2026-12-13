@@ -42,6 +42,10 @@ if (changed(['link/websocket/', 'link/tcp/']))
   suites.push({ transport: 'websocket', package: 'link/tcp/node' })
 if (changed(['link/quic/', 'link/tcp/', 'link/lifecycle/']))
   suites.push({ transport: 'quic', package: 'link/tcp/node' })
+if (changed(['link/ssh/', 'link/tcp/', 'link/lifecycle/', 'scripts/prepare-link-config.mjs'])) {
+  // Use the system OpenSSH daemon with temporary loopback-only configuration.
+  suites.push({ transport: 'ssh', package: 'link/tcp/node', runner: 'macos-15' })
+}
 if (changed(['link/tcp/'])) suites.push({ transport: 'tcp', package: 'link/tcp/node' })
 if (
   changed([
