@@ -15,6 +15,7 @@ test(
       ['/endpoint.mjs', pageModule],
       ['/port.mjs', portModule],
       ['/peer.mjs', new URL('browser/peer.mjs', import.meta.url)],
+      ['/services.mjs', new URL('browser/services.mjs', import.meta.url)],
       ['/child.mjs', new URL('browser/child.mjs', import.meta.url)],
     ])
     const server = createServer(async (req, res) => {

@@ -23,7 +23,13 @@ test('isolated Electron renderers keep independent RPC sessions across reload an
     'NodeNext',
     fileURLToPath(new URL('consumer.ts', import.meta.url)),
   ])
-  for (const name of ['main.mjs', 'preload.cjs', 'renderer.mjs', '../browser/peer.mjs']) {
+  for (const name of [
+    'main.mjs',
+    'preload.cjs',
+    'renderer.mjs',
+    '../browser/peer.mjs',
+    '../browser/services.mjs',
+  ]) {
     await copyFile(new URL(name, import.meta.url), join(cwd, basename(name)))
   }
   const { stdout } = await exec(electron, ['main.mjs'], { cwd, timeout: 45000, killSignal: 'SIGKILL' })
