@@ -1,6 +1,56 @@
-# Native QUIC stream
+# Native QUIC link
 
-The transport in `internal/transport` implements the stream setup for #105. A native rutis link can pass the returned `net.Conn` to the shared length-prefixed session bridge. The standalone rutis plugin and installation package are tracked in [#105](https://github.com/arcships/rutis-network/issues/105). [中文](README.zh-CN.md)
+Use the Go dial and listen plugins to connect two rutis hosts over UDP with mutual TLS. Each connection carries one session through the [shared frame bridge](../tcp/bridge.go). The source targets Go 1.26+ and rutis-host 0.23.0. [中文](README.zh-CN.md)
+
+## Two local hosts
+
+Build in `link/quic`. The following examples use two separate host configurations, a private CA and distinct PEM key pairs issued for server and client authentication. Include `localhost` in the server certificate’s DNS names. Run both commands below the examples from the directory containing the certificates and `plugins/go`.
+
+```sh
+go build -o ./plugins/go/link-quic ./cmd/link-quic
+```
+
+Save the listener as `server.json`. Port 0 requests an available UDP port and the listener prints the bound address.
+
+```json
+{
+  "id": "server",
+  "runtimes": { "go": { "dir": "./plugins/go" } },
+  "rows": [
+    {
+      "id": "in", "name": "go:link-quic-listen",
+      "config": { "address": "127.0.0.1:7443", "ca": "ca.pem", "cert": "server.pem", "key": "server.key" }
+    }
+  ]
+}
+```
+
+Save the dialer as `client.json`. Without `serverName` the dialer verifies the host in `address`.
+
+```json
+{
+  "id": "client",
+  "runtimes": { "go": { "dir": "./plugins/go" } },
+  "rows": [
+    {
+      "id": "out", "name": "go:link-quic-dial",
+      "config": {
+        "address": "127.0.0.1:7443", "serverName": "localhost",
+        "ca": "ca.pem", "cert": "client.pem", "key": "client.key"
+      }
+    }
+  ]
+}
+```
+
+Run `rutis-host run server.json` and `rutis-host run client.json` in separate terminals. Add your own service rows to the hosts. The [host test](test/hosts.test.mjs) creates temporary credentials and calls services in both directions. Reproduce it from the repository root with Node.js, Go and OpenSSL using `npm ci --prefix link/tcp/node` and `make integration-quic`.
+
+## Credentials and lifecycle
+
+- Instead of the three files, set `credentialService` to a local service name. Include the name in the link row’s `inject` and give it the same private `isolate` label on the provider and link rows. The service returns `{ca, cert, key}` as PEM bytes from `acquire("dial")` on each dial attempt or `acquire("listen")` on each incoming TLS handshake. File-based listeners read once per bind. Reload that row to rotate files.
+- Missing files, a late listener or a dropped connection cause retries from 500 ms to 30 s. Check `invalid-credentials` for local PEM or provider problems and `certificate-rejected` for a failed server chain or name check. Confirm the UDP route on timeouts. A row unload cancels its attempts and closes its connections.
+- Optional [local lifecycle controls](../lifecycle/README.md) use `lifecycleService` in a private scope. Each verified peer’s grant is `spki:` followed by the lowercase SHA-256 hex digest of its leaf certificate’s SubjectPublicKeyInfo. The peer supplies its own session identity in Hello. The listener handles up to 32 clients including pending stream introductions. The Go SDK exposes one addressable session handle per row and does not replace peers with the same ID.
+- [#105](https://github.com/arcships/rutis-network/issues/105) tracks independent-peer RPC, multi-peer revocation acceptance and packaged installation.
 
 ## Wire agreement for an independent peer
 

@@ -57,6 +57,7 @@ jobs:
           go-version-file: .go-version
           cache-dependency-path: |
             link/tcp/go.sum
+            link/quic/go.sum
             link/grpc/go.sum
             link/rcp/go.sum
             link/webrtc/go.sum

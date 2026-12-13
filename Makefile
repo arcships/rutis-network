@@ -8,7 +8,7 @@ TS_PROJECT_FILES := $(wildcard $(shell git ls-files '*/package-lock.json' '*/tsd
 TS_PACKAGES := $(sort $(patsubst %/,%,$(dir $(TS_PROJECT_FILES))))
 
 .PHONY: setup fmt fmt-check check test go-check go-vet go-test ts-setup typecheck ts-test list-go list-ts
-.PHONY: integration integration-tcp integration-grpc integration-webrtc integration-peer-group integration-websocket integration-rcp
+.PHONY: integration integration-tcp integration-quic integration-grpc integration-webrtc integration-peer-group integration-websocket integration-rcp
 .PHONY: integration-rcp-hosts integration-rcp-direct integration-rcp-relay
 
 setup: ts-setup
@@ -33,7 +33,7 @@ go-vet:
 go-test:
 	@set -e; for mod in $(GO_MODULES); do sh scripts/in-go-module.sh "$$mod" go test -mod=readonly -short ./...; done
 
-integration: integration-messageport integration-tcp integration-grpc integration-webrtc integration-websocket integration-rcp $(if $(MDNS_TEST_INTERFACE),integration-peer-group)
+integration: integration-messageport integration-tcp integration-quic integration-grpc integration-webrtc integration-websocket integration-rcp $(if $(MDNS_TEST_INTERFACE),integration-peer-group)
 
 integration-websocket:
 	sh scripts/in-go-module.sh link/websocket go build -mod=readonly -o /dev/null ./cmd/link-websocket
@@ -55,6 +55,10 @@ integration-rcp-hosts:
 
 integration-rcp-direct integration-rcp-relay:
 	sh scripts/in-go-module.sh link/rcp go test -mod=readonly -race -v -count=1 -run '^TestGoFaultMatrix$$/^$(patsubst integration-rcp-%,%,$@)$$' .
+
+integration-quic:
+	sh scripts/in-go-module.sh link/quic go build -mod=readonly -o /dev/null ./cmd/link-quic
+	sh scripts/in-go-module.sh link/quic node --test --test-reporter=../../scripts/integration-reporter.mjs test/hosts.test.mjs
 
 integration-grpc:
 	@host=$$(cd link/tcp/node && node -p "require.resolve('@arcships/rutis-host-'+process.platform+'-'+process.arch+'/bin/rutis-host')") && \

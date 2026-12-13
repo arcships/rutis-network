@@ -40,6 +40,8 @@ if (changed(['link/messageport/', 'link/webrtc/web/'])) {
 if (changed(['link/rcp/', 'link/tcp/'])) suites.push({ transport: 'rcp', package: 'link/rcp/testdata/host' })
 if (changed(['link/websocket/', 'link/tcp/']))
   suites.push({ transport: 'websocket', package: 'link/tcp/node' })
+if (changed(['link/quic/', 'link/tcp/', 'link/lifecycle/']))
+  suites.push({ transport: 'quic', package: 'link/tcp/node' })
 if (changed(['link/tcp/'])) suites.push({ transport: 'tcp', package: 'link/tcp/node' })
 if (
   changed([

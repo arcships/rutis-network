@@ -162,12 +162,26 @@ func TestIndependentPeer(t *testing.T) {
 }
 
 func TestRejectBeforeStream(t *testing.T) {
-	for _, reason := range []string{"wrong-alpn", "missing-client-cert", "untrusted-server"} {
+	for _, reason := range []string{"wrong-alpn", "missing-client-cert", "untrusted-server", "dynamic-missing-client-cert", "dynamic-missing-roots"} {
 		t.Run(reason, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
 			cfg := credentials(t)
-			listener, err := transport.Listen("127.0.0.1:0", cfg)
+			var listener *quic.Listener
+			var err error
+			switch reason {
+			case "dynamic-missing-client-cert", "dynamic-missing-roots":
+				listener, err = transport.ListenWithCredentials("127.0.0.1:0", func(context.Context) (*tls.Config, error) {
+					current := cfg.Clone()
+					current.ClientAuth = tls.NoClientCert
+					if reason == "dynamic-missing-roots" {
+						current.ClientCAs = nil
+					}
+					return current, nil
+				})
+			default:
+				listener, err = transport.Listen("127.0.0.1:0", cfg)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -176,7 +190,7 @@ func TestRejectBeforeStream(t *testing.T) {
 			switch reason {
 			case "wrong-alpn":
 				peer.NextProtos = []string{"other"}
-			case "missing-client-cert":
+			case "missing-client-cert", "dynamic-missing-client-cert":
 				peer.Certificates = nil
 			case "untrusted-server":
 				peer.RootCAs = x509.NewCertPool()
