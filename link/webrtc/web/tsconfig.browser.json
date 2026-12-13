@@ -10,10 +10,11 @@
     "types": [],
     "declaration": true,
     "outDir": "dist",
-    "rootDir": "src"
+    "rootDir": "../.."
   },
   "include": [
     "src/browser",
-    "src/shared"
+    "src/shared",
+    "../../page/src/runtime.d.ts"
   ]
 }

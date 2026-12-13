@@ -1,0 +1,21 @@
+{
+  "name": "@arcships/rutis-page-endpoint",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": { ".": { "types": "./dist/page.d.mts", "import": "./dist/page.mjs" } },
+  "files": ["dist", "README.md", "README.zh-CN.md"],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && tsdown",
+    "prepack": "npm run build 1>&2 && node scripts/package-licenses.mjs",
+    "test:unit": "npm run build && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@arcships/rutis-runtime": "0.23.0",
+    "buffer": "6.0.3",
+    "tsdown": "0.23.7",
+    "typescript": "6.0.3"
+  }
+}

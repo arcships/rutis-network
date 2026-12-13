@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "node --watch ../example/server.mjs --dev",
     "typecheck": "tsc -p tsconfig.browser.json --noEmit && tsc -p tsconfig.node.json",
-    "build": "npm run typecheck && tsdown && tsc -p tsconfig.browser.json --emitDeclarationOnly",
-    "prepack": "npm run build 1>&2 && node scripts/package-licenses.mjs",
+    "build": "npm run typecheck && tsdown",
+    "prepack": "npm run build 1>&2 && node ../../page/scripts/package-licenses.mjs",
     "test": "npm run test:unit && npm run test:integration",
     "test:unit": "vitest run",
     "pretest:integration": "npm run build",
@@ -32,17 +32,12 @@
   },
   "files": [
     "dist/link-webrtc.mjs",
-    "dist/browser/index.d.mts",
-    "dist/browser/endpoint.d.ts",
-    "dist/browser/link.d.ts",
-    "dist/browser/signaling.d.ts",
-    "dist/browser/types.d.ts",
-    "dist/shared/signaling.d.ts",
+    "dist/link-webrtc.d.mts",
     "dist/LICENSES.txt"
   ],
   "exports": {
     ".": {
-      "types": "./dist/browser/index.d.mts",
+      "types": "./dist/link-webrtc.d.mts",
       "import": "./dist/link-webrtc.mjs"
     }
   },

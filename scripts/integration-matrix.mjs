@@ -33,9 +33,9 @@ function changed(paths) {
 }
 
 const suites = []
-if (changed(['link/messageport/', 'link/webrtc/web/'])) {
+if (changed(['link/messageport/', 'link/page/'])) {
   // Chromium on macOS does not need system packages installed with sudo.
-  suites.push({ transport: 'messageport', package: 'link/webrtc/web', runner: 'macos-15' })
+  suites.push({ transport: 'messageport', package: 'link/messageport', runner: 'macos-15' })
 }
 if (changed(['link/rcp/', 'link/tcp/'])) suites.push({ transport: 'rcp', package: 'link/rcp/testdata/host' })
 if (changed(['link/websocket/', 'link/tcp/']))
@@ -60,6 +60,7 @@ if (changed(['group/peer/', 'discovery/mdns/', 'link/tcp/'])) {
 if (
   changed([
     'link/webrtc/',
+    'link/page/',
     ':(glob)link/tcp/*.go',
     ':(exclude,glob)link/tcp/*_test.go',
     'link/tcp/go.mod',

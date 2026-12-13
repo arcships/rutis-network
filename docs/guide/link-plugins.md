@@ -59,6 +59,10 @@ SSH profile 可配置 `signerService`，提供 `publicKey(profile)` 及 `sign(pr
 
 `go:link-ssh-dial` 通过 SSH 连接目标 listener。使用 VPS 中继时，接收端的 `go:link-ssh-listen` 申请远端回环端口并直接接入 rutis 会话，`go:link-ssh-tunnel` 则将入站流转发给现有 TCP 服务。两端都拨入 VPS 原有的 SSH 端口。每个行实例独立提供配置、启停、状态和重连控制。[两端配置、控制接口与测试](../design/03-link-ssh.md)
 
+## 页面端点与 MessagePort
+
+Worker 或 iframe 通过 `attachMessagePort(port, endpoint.sessions)` 挂接新的已准入端口。每个会话调用 `@arcships/rutis-page-endpoint` 中的 `createPageEndpoint(id)` 创建独立端点。宿主核对交付目标，在导航或销毁时关闭旧连接。已有 WebRTC 调用方可继续从 `@arcships/rutis-link-webrtc` 导入同名函数。[源码构建和安装](../../link/page/README.zh-CN.md) · [端口协议和浏览器验收](../../link/messageport/README.zh-CN.md)
+
 ## WebRTC 浏览器与原生连接
 
 使用 `pairId` 主动撤销在线或协商中的配对。Go 使用行服务，浏览器使用 `link.lifecycle`，销毁浏览器实例时调用 `link.unload()`。网络路由改变和 TURN 续期沿用本次授权，撤销后重新授权并显式启动可发起新连接。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)

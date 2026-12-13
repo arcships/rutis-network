@@ -173,7 +173,7 @@ page.provide('display', {
 
 ## 浏览器端点与验收
 
-页面端点复用固定版本 `@arcships/rutis-runtime@0.23.0` 的会话与编解码模块，构建时接入浏览器平台 API。页面通过 `provide` 显式导出异步服务，支持方法调用、回调、二进制值与服务撤下。升级 rutis 时需重新验证这些模块和协议。原生与页面都通过同一份网络记录协议交付消息。[浏览器端点](../../link/webrtc/web/src/browser/endpoint.ts) · [浏览器构建](../../link/webrtc/web/tsdown.config.mjs)
+页面端点复用固定版本 `@arcships/rutis-runtime@0.23.0` 的会话与编解码模块，构建时接入浏览器平台 API。页面通过 `provide` 显式导出异步服务，支持方法调用、回调、二进制值与服务撤下。升级 rutis 时需重新验证这些模块和协议。原生与页面都通过同一份网络记录协议交付消息。[浏览器端点](../../link/page/src/endpoint.ts) · [浏览器构建](../../link/webrtc/web/tsdown.config.mjs)
 
 ```sh
 cd link/webrtc
@@ -183,6 +183,6 @@ npm test --prefix web
 go test -race ./...
 ```
 
-在 `link/webrtc/web` 执行 `npm run test:unit`，可用 Vitest 验证通道、配对和页面端点。`npm run test:integration` 先构建产物，再用 `node:test` 运行真实宿主、浏览器和 TURN 用例。`npm test` 依次运行两组测试。
+在 `link/page` 执行 `npm run test:unit` 验证[独立页面端点](../../link/page/README.zh-CN.md)。在 `link/webrtc/web` 执行同一命令验证通道和配对。`npm run test:integration` 先构建产物，再用 `node:test` 运行真实宿主、浏览器和 TURN 用例。`npm test` 依次运行两组测试。
 
 端到端测试使用原版 rutis-host 0.23、Chromium、Firefox，以及回环地址上的真实 STUN/TURN 服务器。两种端点组合都运行直连和强制 TURN，检查双方实选路径与双向 RPC。中继测试终止 TURN 进程，等待远端服务撤下，再用同一端口启动 TURN，确认能再次调用。短期凭据测试让一个回调跨过原凭据到期时间，检查实选中继端口已变化，并在同一会话上完成挂起的 RPC 和新调用。测试还覆盖页面刷新、业务插件重载、回调、跨记录的二进制值、16 MiB 消息边界和背压。跨公网 NAT 拓扑与具体生产 TURN 部署需要另行验证。[端到端测试](../../link/webrtc/web/test/hosts.test.mjs) · [浏览器单元测试](../../link/webrtc/web/test/unit/channel.test.mjs) · [Go 边界测试](../../link/webrtc/records_test.go)
