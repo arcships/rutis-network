@@ -60,6 +60,8 @@ The modules release independently. These builds use session protocol 5 and plugi
 | WebRTC | v0.2.1 | 0.23.0 | Go/Pion and browser endpoints on Linux, Chromium and Firefox. [Integration suite](link/webrtc/web) |
 | SSH, Tailscale, Cloudflared, libp2p | v0.2.1, v0.3.0, v0.2.1, v0.2.1 | 0.23.0 | Go adapters. See individual lifecycle results for the tested roles and external services. [Acceptance record](https://github.com/arcships/rutis-network/issues/47#issuecomment-7301167221) |
 | MessagePort | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/messageport/v0.1.0) | JS 0.23.0, Kotlin 0.25.2 | Installed npm packages in a Chromium Worker and iframe and in Electron 45.7.0. The Android AAR and page packages passed on an Android 16 emulator with WebView 134. [Results](https://github.com/arcships/rutis-network/issues/106) |
+| WebKit | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/webkit/v0.1.0) | JS 0.23.0, Swift 0.25.2 | Installed npm packages and SwiftPM sources in WKWebView on macOS and the iOS 26.5 simulator. [Results](https://github.com/arcships/rutis-network/issues/107) |
+| Android Binder | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/binder/v0.1.0) | Kotlin 0.25.2 | Two separately installed apps used the release AAR on an Android 16 emulator. Verified duplex calls, permission denial and recovery after process death. [Results](https://github.com/arcships/rutis-network/issues/108) |
 | mDNS, peer group | v0.1.2 each | 0.23.0 | Three native hosts on macOS using mDNS and TCP/mTLS. [Ring test](group/peer/test/ring.test.mjs) |
 | Shared lifecycle library | v0.2.0 | 0.23.0 | Go library tested in its module and by the adapters. [Lifecycle tests](link/lifecycle) |
 
@@ -67,6 +69,8 @@ To work on the repository, run `make setup` at the root to install development d
 
 <details>
 <summary>Development checks</summary>
+
+To rehearse a mobile release, run `scripts/package-mobile-link.sh link/webkit/v0.0.0-ci.1 /tmp/webkit-assets` on macOS or `scripts/package-mobile-link.sh link/binder/v0.0.0-ci.1 /tmp/binder-assets` with a clean Android emulator. Follow the [WebKit](link/webkit/README.md) or [Binder](link/binder/README.md) prerequisites first. Use a new output directory. The script packages committed files at `HEAD` and tests the extracted bundles. Pushing a `link/webkit/vX.Y.Z` or `link/binder/vX.Y.Z` tag on a commit from `main` runs the [release workflow](.github/workflows/release.yml). A suffix such as `-rc.1` creates a prerelease. Published assets must match on retry.
 
 From the repository root, use Git, Make, Go with toolchain selection enabled, and a supported Node.js version (`^22.18.0 || ^24.11.0 || >=26.0.0`). Run `make setup` after checkout or a lockfile change to install the pinned formatter, the TypeScript development dependencies and the host used by the RCP integration tests.
 

@@ -37,7 +37,9 @@ Use `go:link-quic-listen` and `go:link-quic-dial` to establish a bidirectional Q
 
 ## Android Binder
 
-For two apps signed with the same key, build the [Binder library and examples](../../link/binder/README.md) from source. Protect the exported service with its own signature permission. Return `BinderEndpoint.binder` from `onBind`. Give each admitted peer a separate services-only `RutisApp` and stop it when the peer closes.
+Download the AAR, source archive and `SHA256SUMS` from [Android Binder v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/binder/v0.1.0). Run `shasum -a 256 -c SHA256SUMS`. Place `rutis-binder-android-v0.1.0.aar` in the `libs` directory of each app signed with the same key. Follow the [setup guide](../../link/binder/README.md) to add the Kotlin SDK, coroutines and KSP dependencies. Extract `link-binder-v0.1.0-android.tar.gz` for the examples and instrumentation tests.
+
+Protect the exported service with its own signature permission. Return `BinderEndpoint.binder` from `onBind`. Give each admitted peer a separate services-only `RutisApp` and stop it when the peer closes.
 
 The client declares the permission and package visibility and passes an explicit `ComponentName` to `BinderLink`. The Kotlin SDK chunks large calls across 32 KiB frames. After a disconnect, use the newly provided service handle. Stop the app and close the link to unbind.
 
@@ -85,9 +87,17 @@ For a Worker or iframe, attach a fresh, admitted port with `attachMessagePort(po
 
 ## WKWebView
 
+Download both npm packages, the Swift source archive and `SHA256SUMS` from [WebKit v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/webkit/v0.1.0). Run the following commands in the download directory, then add `link-webkit-v0.1.0/link/webkit` as a local Swift package.
+
+```sh
+shasum -a 256 -c SHA256SUMS
+tar -xzf link-webkit-v0.1.0-swift.tar.gz
+npm install ./arcships-rutis-page-endpoint-0.1.0.tgz ./arcships-rutis-link-webkit-0.1.0.tgz
+```
+
 Install one [Swift bridge](../../link/webkit/README.md) per view before loading the trusted page. Reserve the `rutis` handler and a dedicated user content controller. Configure the exact origin and the expected page ID. Only the main frame at that origin can open a session.
 
-Build the [page adapter](../../link/webkit/web/README.md) from source. Register services on `createPageEndpoint('page', { servicesOnly: true })` and pass its `sessions` to `attachWebKit`. Swift can publish updates before the page makes a call. Navigation closes that document's session. Await `bridge.close()` before discarding the view.
+Import the modules as shown in the [page adapter example](../../link/webkit/web/README.md). Register services on `createPageEndpoint('page', { servicesOnly: true })` and pass its `sessions` to `attachWebKit`. Swift can publish updates before the page makes a call. Navigation closes that document's session. Await `bridge.close()` before discarding the view.
 
 ## WebRTC browser and native connections
 
