@@ -7,7 +7,7 @@ tag=${1:?usage: package-plugin.sh MODULE/VERSION OUTPUT_DIR}
 output=${2:?missing output directory}
 module=${tag%/*}
 version=${tag##*/}
-[[ $module =~ ^(link|discovery|group)/[a-z0-9-]+$ && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+[[ $module =~ ^((link|discovery|group)/[a-z0-9-]+|protocol/(udp|mqtt))$ && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
   echo "Invalid plugin tag: $tag" >&2
   exit 1
 }
@@ -51,6 +51,9 @@ copy_notices() {
   fi
   mkdir -p "$dest"
   cp -R "${notices[@]}" "$dest/"
+  if [[ -f $source/edl-v10 ]]; then
+    cp "$source/edl-v10" "$dest/"
+  fi
 }
 
 if [[ $module == link/tcp ]]; then
@@ -82,6 +85,16 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; d
     mv "$bindir/$executable" "$dest/"
     installed+=("$dest/$executable")
   done
+
+  if [[ $module == protocol/* ]]; then
+    # Check the embedded module version and target on every platform.
+    go version -m -json "${installed[0]}" |
+      jq -e --arg path "github.com/arcships/rutis-network/$module" --arg version "$version" \
+        --arg command "$binary" --arg os "$GOOS" --arg arch "$GOARCH" '
+        .Path == ($path + "/cmd/" + $command) and .Main.Path == $path and .Main.Version == $version
+        and any(.Settings[]; .Key == "GOOS" and .Value == $os)
+        and any(.Settings[]; .Key == "GOARCH" and .Value == $arch)' >/dev/null
+  fi
 
   # Include the notices for dependencies actually linked into this target.
   go version -m -json "${installed[@]}" \

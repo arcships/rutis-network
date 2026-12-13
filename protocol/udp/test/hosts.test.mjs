@@ -1,19 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createSocket } from 'node:dgram'
-import { join } from 'node:path'
-import { mkdtemp, rm } from 'node:fs/promises'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
-import { tmpdir } from 'node:os'
-import { exec, row, setup, startHost } from '../../../link/tcp/node/test/fixtures/hosts.mjs'
+import { row, startHost } from '../../../link/tcp/node/test/fixtures/hosts.mjs'
 import { manager } from '../../../link/tcp/node/test/fixtures/manager.mjs'
-
-async function fixture(t) {
-  const pluginDir = await mkdtemp(join(tmpdir(), 'device-'))
-  t.after(() => rm(pluginDir, { recursive: true, force: true }))
-  return setup(t, { pluginDir })
-}
+import { protocolHost } from '../../test/fixture.mjs'
 
 async function bind(t, port = 0, address = '127.0.0.1') {
   const sock = createSocket('udp4')
@@ -24,10 +16,7 @@ async function bind(t, port = 0, address = '127.0.0.1') {
 }
 
 test('two UDP devices, raw sequences, group membership and row teardown', { timeout: 45000 }, async (t) => {
-  const env = await fixture(t)
-  await exec('go', ['build', '-o', join(env.goDir, 'protocol-udp'), './cmd/protocol-udp'], {
-    cwd: new URL('../', import.meta.url),
-  })
+  const env = await protocolHost(t, 'udp')
   const service = 'meter'
   const isolate = { meter: 'local' }
   const ui = manager(env, 'meter', service, isolate)

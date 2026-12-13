@@ -4,6 +4,10 @@
 
 `go:protocol-mqtt` 作为 MQTT 5 客户端，把现有 broker 上的主题交给本地应用插件。每行管理一个 Client ID、一组普通订阅和一个有界队列。首版支持 TCP、TLS、QoS 0/1、保留消息和请求关联。共享订阅、QoS 2、WebSocket 和本地持久化不在首版范围内。
 
+## 安装发布包
+
+从 [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/protocol/mqtt/v0.1.0) 下载对应系统和架构的归档与 `SHA256SUMS`，校验 SHA-256 后把归档内的 `plugins/go/` 解压到宿主项目。Linux 和 macOS 提供 amd64、arm64，Windows 提供 amd64。也可用 `go install github.com/arcships/rutis-network/protocol/mqtt/cmd/protocol-mqtt@v0.1.0`，再将生成的可执行文件放入 `plugins/go/`。已安装时可跳过下面的构建命令。
+
 ## 配置
 
 从仓库根目录构建。替换 broker 地址、账号和文件路径，将下列配置保存为 `rutis.json`，运行 `rutis-host run rutis.json`。宿主版本为 0.23.0。
@@ -69,5 +73,7 @@ make go-check GO_MODULES=protocol/mqtt
 npm ci --prefix link/tcp/node
 sh scripts/in-go-module.sh protocol/mqtt node --test --test-reporter=../../scripts/integration-reporter.mjs test/hosts.test.mjs
 ```
+
+在 Linux 或 macOS 安装上述测试依赖后，从仓库根目录运行 `scripts/test-protocol-archive.sh protocol/mqtt --candidate` 可构建、解压并验收本机候选包。将 `--candidate` 换成 `/path/to/assets v0.1.0` 可验证下载的归档与摘要，宿主直接加载解包后的二进制。
 
 [MQTT 5 标准](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) · [接入设计](../../docs/research/communication-protocols.md)

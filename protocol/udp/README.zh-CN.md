@@ -4,6 +4,10 @@
 
 用 `go:protocol-udp` 接收局域网仪表的原始单播和组播报文。每行独占一个 UDP socket，向同一宿主中获准的插件提供一个服务。设备无需运行 rutis。载荷解码、设备身份、序号和业务回执由使用方处理。
 
+## 安装发布包
+
+从 [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/protocol/udp/v0.1.0) 下载对应系统和架构的归档与 `SHA256SUMS`，校验 SHA-256 后把归档内的 `plugins/go/` 解压到宿主项目。Linux 和 macOS 提供 amd64、arm64，Windows 提供 amd64。也可用 `go install github.com/arcships/rutis-network/protocol/udp/cmd/protocol-udp@v0.1.0`，再将生成的可执行文件放入 `plugins/go/`。已安装时可跳过下面的构建命令。
+
 ## 配置
 
 从仓库根目录构建，将配置保存为 `rutis.json`，运行 `rutis-host run rutis.json`。示例使用 rutis 0.23.0。Linux 回环接口用 `lo`，macOS 改为 `lo0`，实际部署请填接入设备网络的接口名。
@@ -56,3 +60,5 @@ make go-check GO_MODULES=protocol/udp
 npm ci --prefix link/tcp/node
 sh scripts/in-go-module.sh protocol/udp node --test --test-reporter=../../scripts/integration-reporter.mjs test/hosts.test.mjs
 ```
+
+在 Linux 或 macOS 安装上述测试依赖后，从仓库根目录运行 `scripts/test-protocol-archive.sh protocol/udp --candidate` 可构建、解压并验收本机候选包。将 `--candidate` 换成 `/path/to/assets v0.1.0` 可验证下载的归档与摘要，宿主直接加载解包后的二进制。

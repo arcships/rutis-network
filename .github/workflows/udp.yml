@@ -1,10 +1,10 @@
 name: UDP datagrams
 on:
   pull_request:
-    paths: ['protocol/udp/**', 'link/tcp/node/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/udp.yml']
+    paths: ['protocol/udp/**', 'protocol/test/**', 'scripts/test-protocol-archive.sh', 'scripts/package-plugin.sh', '.github/workflows/release.yml', 'link/tcp/node/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/udp.yml']
   push:
     branches: [main]
-    paths: ['protocol/udp/**', 'link/tcp/node/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/udp.yml']
+    paths: ['protocol/udp/**', 'protocol/test/**', 'scripts/test-protocol-archive.sh', 'scripts/package-plugin.sh', '.github/workflows/release.yml', 'link/tcp/node/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/udp.yml']
 
 permissions:
   contents: read
@@ -33,5 +33,5 @@ jobs:
       - run: npm ci --prefix link/tcp/node
       - name: Check the service with the race detector
         run: sh scripts/in-go-module.sh protocol/udp go test -race -mod=readonly -count=1 ./...
-      - name: Exercise unicast and multicast on loopback
-        run: sh scripts/in-go-module.sh protocol/udp node --test --test-reporter=../../scripts/integration-reporter.mjs test/hosts.test.mjs
+      - name: Test the installed UDP candidate on loopback
+        run: scripts/test-protocol-archive.sh protocol/udp --candidate

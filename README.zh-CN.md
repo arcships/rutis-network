@@ -64,6 +64,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | MessagePort | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/messageport/v0.1.0) | JS 0.23.0、Kotlin 0.25.2 | 正式 npm 包和 Android AAR 在 Chromium Worker 与 iframe、Electron 45.7.0、Android 16 模拟器的 WebView 134 上完成互通验收。[验收记录](https://github.com/arcships/rutis-network/issues/106) |
 | WebKit | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/webkit/v0.1.0) | JS 0.23.0、Swift 0.25.2 | 正式 npm 包和 SwiftPM 源码包在 macOS 及 iOS 26.5 模拟器的 WKWebView 上通过验收。[验收记录](https://github.com/arcships/rutis-network/issues/107) |
 | Android Binder | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/binder/v0.1.0) | Kotlin 0.25.2 | 两个独立应用使用正式 AAR，在 Android 16 模拟器上验证双向调用、权限拒绝及进程死亡后重连。[验收记录](https://github.com/arcships/rutis-network/issues/108) |
+| UDP、MQTT 5 | [UDP v0.1.0](https://github.com/arcships/rutis-network/releases/tag/protocol/udp/v0.1.0) · [MQTT v0.1.0](https://github.com/arcships/rutis-network/releases/tag/protocol/mqtt/v0.1.0) | 0.23.0 | 发布前使用 Linux amd64 归档运行 [UDP 单播与组播](protocol/udp/README.zh-CN.md)和 [Mosquitto 消息收发与恢复](protocol/mqtt/README.zh-CN.md)测试。 |
 | mDNS、peer group | 均为 v0.1.2 | 0.23.0 | macOS 上的三个原生宿主，通过 mDNS 和 TCP/mTLS 组网。[环形组网测试](group/peer/test/ring.test.mjs) |
 | 共享生命周期库 | v0.2.0 | 0.23.0 | Go 库，由模块测试和使用它的适配器覆盖。[生命周期测试](link/lifecycle) |
 
@@ -71,6 +72,8 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 
 <details>
 <summary>开发检查</summary>
+
+推送指向 `main` 历史提交的 `protocol/udp/vX.Y.Z` 或 `protocol/mqtt/vX.Y.Z` 标签会触发[设备协议插件发布](.github/workflows/release.yml)。每个版本生成五个归档，检查模块版本、目标平台和摘要，并在 Linux amd64 宿主内验收解包后的插件。
 
 按 [WebKit](link/webkit/README.zh-CN.md) 或 [Binder](link/binder/README.zh-CN.md) 的要求准备环境。在 macOS 上运行 `scripts/package-mobile-link.sh link/webkit/v0.0.0-ci.1 /tmp/webkit-assets`，或在已连接干净 Android 模拟器的环境运行 `scripts/package-mobile-link.sh link/binder/v0.0.0-ci.1 /tmp/binder-assets`，即可预演发布。输出目录必须尚未创建。脚本从 `HEAD` 提取已提交的文件，解压后运行验收。向远端推送指向 `main` 历史中某个提交的 `link/webkit/vX.Y.Z` 或 `link/binder/vX.Y.Z` 标签，会触发[自动发布](.github/workflows/release.yml)。带 `-rc.1` 等后缀的版本标为预发布。重跑时校验已有正式附件，摘要不一致则停止。
 

@@ -1,10 +1,10 @@
 name: MQTT 5
 on:
   pull_request:
-    paths: ['protocol/mqtt/**', 'link/tcp/node/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/mqtt.yml']
+    paths: ['protocol/mqtt/**', 'protocol/test/**', 'scripts/test-protocol-archive.sh', 'scripts/package-plugin.sh', '.github/workflows/release.yml', 'link/tcp/node/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/mqtt.yml']
   push:
     branches: [main]
-    paths: ['protocol/mqtt/**', 'link/tcp/node/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/mqtt.yml']
+    paths: ['protocol/mqtt/**', 'protocol/test/**', 'scripts/test-protocol-archive.sh', 'scripts/package-plugin.sh', '.github/workflows/release.yml', 'link/tcp/node/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/mqtt.yml']
 
 permissions:
   contents: read
@@ -35,5 +35,5 @@ jobs:
         run: sh scripts/in-go-module.sh protocol/mqtt go test -race -mod=readonly -count=1 ./...
       - name: Pull the test broker before the timed run
         run: docker pull eclipse-mosquitto@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
-      - name: Exercise the host against Mosquitto
-        run: sh scripts/in-go-module.sh protocol/mqtt node --test --test-reporter=../../scripts/integration-reporter.mjs test/hosts.test.mjs
+      - name: Test the installed MQTT candidate against Mosquitto
+        run: scripts/test-protocol-archive.sh protocol/mqtt --candidate

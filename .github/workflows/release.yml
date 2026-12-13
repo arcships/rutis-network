@@ -18,6 +18,8 @@ on:
       - 'link/rcp/v*'
       - 'discovery/mdns/v*'
       - 'group/peer/v*'
+      - 'protocol/udp/v*'
+      - 'protocol/mqtt/v*'
 
 permissions:
   contents: read
@@ -69,7 +71,7 @@ jobs:
           go-version-file: .go-version
           cache: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: startsWith(github.ref_name, 'link/webrtc/') || startsWith(github.ref_name, 'link/tcp/') || startsWith(github.ref_name, 'link/quic/')
+        if: startsWith(github.ref_name, 'link/webrtc/') || startsWith(github.ref_name, 'link/tcp/') || startsWith(github.ref_name, 'link/quic/') || startsWith(github.ref_name, 'protocol/')
         with:
           node-version: '22.18.0'
       - name: Pack the WebRTC browser module at the tag version
@@ -133,6 +135,11 @@ jobs:
           cd "$RUNNER_TEMP/assets"
           mv "$RUNNER_TEMP/$FILENAME" .
           sha256sum "$FILENAME" >> SHA256SUMS
+      - name: Load the Linux device protocol archive in a stock host
+        if: startsWith(github.ref_name, 'protocol/')
+        run: |
+          npm ci --prefix link/tcp/node
+          scripts/test-protocol-archive.sh "${GITHUB_REF_NAME%/*}" "$RUNNER_TEMP/assets" "${GITHUB_REF_NAME##*/}"
       - name: Load the Linux QUIC archive in stock hosts
         if: startsWith(github.ref_name, 'link/quic/')
         run: |
@@ -176,13 +183,17 @@ jobs:
             link/binder)
               files=("rutis-binder-android-$version.aar" "link-binder-$version-android.tar.gz")
               ;;
+            protocol/udp|protocol/mqtt)
+              prefix="protocol-${module#protocol/}-$version"
+              files=("$prefix"-{linux,darwin}-{amd64,arm64}.tar.gz "$prefix-windows-amd64.zip")
+              ;;
             link/messageport) files=(*.tgz *.aar) ;;
             *)
               files=(*.tar.gz *.zip)
               if [[ $module == link/webrtc ]]; then files+=(*.tgz); fi
               ;;
           esac
-          if [[ $module == link/webkit || $module == link/binder ]]; then
+          if [[ $module == link/webkit || $module == link/binder || $module == protocol/* ]]; then
             # Verify the exact expected filenames and contents before publishing.
             LC_ALL=C sort SHA256SUMS > "$RUNNER_TEMP/expected"
             sha256sum "${files[@]}" | LC_ALL=C sort | diff - "$RUNNER_TEMP/expected"
@@ -208,6 +219,8 @@ jobs:
               notes="Verify SHA256SUMS and add rutis-binder-android-$version.aar to both apps. Extract link-binder-$version-android.tar.gz for the Gradle projects and instrumentation tests. See [SDK dependencies and permissions](https://github.com/$GH_REPO/blob/$GITHUB_SHA/link/binder/README.md)."
             elif [[ $module == link/messageport ]]; then
               notes="Verify SHA256SUMS and install both .tgz files with npm install. The optional Android AAR targets rutis 0.25.2. See the [WebView setup](https://github.com/$GH_REPO/blob/$GITHUB_SHA/link/messageport/android/README.md)."
+            elif [[ $module == protocol/* ]]; then
+              notes+=" Load go:protocol-${module#protocol/} in rutis-host 0.23.0. The Linux amd64 archive passed the host integration test. See [configuration and acceptance](https://github.com/$GH_REPO/blob/$GITHUB_SHA/$module/README.md)."
             elif [[ $module == discovery/mdns ]]; then
               notes+=" DNS-SD publishing and interface-bound description HTTP require macOS or Linux. Linux publishing also requires Avahi and its DNS-SD compatibility library."
             elif [[ $module == link/webrtc ]]; then
