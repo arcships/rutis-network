@@ -37,6 +37,7 @@ The operator maintains one admission rule. The application decides which service
 | A native application uses a standard QUIC library | Use mutual TLS and a reliable stream. [Native QUIC and standalone example](link/quic/README.md) |
 | Each peer identifies the other by Peer ID | Use Go libp2p over a direct QUIC connection or a designated relay. [libp2p](docs/design/09-p2p-plugins.en.md) |
 | You want to connect two local hosts or use an existing TCP forward | Connect with mutual TLS. [TCP](docs/design/06-link-tcp-integration.en.md) |
+| LAN instruments report over unicast or multicast | Use the [UDP service](protocol/udp/README.md) to exchange raw datagrams with source addresses and reception times. |
 | Multiple LAN members should form a ring, tree or mesh | Select neighbors from mDNS connection descriptions and assign one dialer per edge. [Go group plugin and ring example](group/peer/README.md) |
 
 If you don’t know a peer’s address on the local network, use the DNS-SD/mDNS plugin to discover a service once its listener is ready. The connection plugin then verifies the peer and opens the session. [Discover and connect with mutual TLS](discovery/mdns/README.md) · [Discovery and network formation](docs/research/network-groups.en.md)
