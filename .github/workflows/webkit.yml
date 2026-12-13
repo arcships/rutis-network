@@ -4,7 +4,11 @@ on:
     paths:
       - 'link/webkit/**'
       - 'link/page/**'
+      - 'tsconfig.base.json'
       - 'link/messageport/test/browser/services.mjs'
+      - '.github/actions/package-mobile-link/**'
+      - '.github/workflows/release.yml'
+      - 'scripts/package-mobile-link.sh'
       - 'scripts/test-webkit.sh'
       - '.github/workflows/webkit.yml'
   push:
@@ -12,7 +16,11 @@ on:
     paths:
       - 'link/webkit/**'
       - 'link/page/**'
+      - 'tsconfig.base.json'
       - 'link/messageport/test/browser/services.mjs'
+      - '.github/actions/package-mobile-link/**'
+      - '.github/workflows/release.yml'
+      - 'scripts/package-mobile-link.sh'
       - 'scripts/test-webkit.sh'
       - '.github/workflows/webkit.yml'
 
@@ -29,13 +37,8 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22.18.0
-      - run: npm ci --prefix link/page
-      - run: npm ci --prefix link/webkit/web
-      - run: npm run test:unit --prefix link/webkit/web
-      - name: Test the installed page packages in WKWebView
-        run: scripts/test-webkit.sh
-      - name: Build the Swift library for iOS
-        run: swift build --package-path link/webkit -c release --target RutisWebKit --triple arm64-apple-ios17.0 --sdk "$(xcrun --sdk iphoneos --show-sdk-path)"
+          persist-credentials: false
+      - uses: ./.github/actions/package-mobile-link
+        with:
+          tag: link/webkit/v0.0.0-ci.1

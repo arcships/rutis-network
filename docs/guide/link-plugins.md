@@ -37,7 +37,9 @@ Go 嵌入方的 `Provider` 可通过 `Credentials.WSSRoots` 为每次出站 WSS 
 
 ## Android Binder
 
-同一签名的两个应用可以从源码构建 [Binder 库和示例](../../link/binder/README.zh-CN.md)。服务应用用自己声明的签名权限保护导出服务，从 `onBind` 返回 `BinderEndpoint.binder`。给每个准入的客户端单独创建启用 `servicesOnly` 的 `RutisApp`，在连接关闭时停止。
+从 [Android Binder v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/binder/v0.1.0) 下载 AAR、源码包和 `SHA256SUMS`，运行 `shasum -a 256 -c SHA256SUMS`。将 `rutis-binder-android-v0.1.0.aar` 放入两个同签名应用的 `libs` 目录，按[接入说明](../../link/binder/README.zh-CN.md)添加 Kotlin SDK、协程和 KSP 依赖。解压 `link-binder-v0.1.0-android.tar.gz` 可运行示例和仪器测试。
+
+服务应用用自己声明的签名权限保护导出服务，从 `onBind` 返回 `BinderEndpoint.binder`。给每个准入的客户端单独创建启用 `servicesOnly` 的 `RutisApp`，在连接关闭时停止。
 
 客户端声明权限和目标包可见性，向 `BinderLink` 传入显式 `ComponentName`。Kotlin SDK 将大载荷拆成不超过 32 KiB 的帧。重连后使用新提供的服务句柄，退出时停止应用运行时并关闭连接以解除绑定。
 
@@ -85,9 +87,17 @@ Worker 或 iframe 通过 `attachMessagePort(port, endpoint.sessions)` 挂接新�
 
 ## WKWebView
 
+下载 [WebKit v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/webkit/v0.1.0) 的两个 npm 包、Swift 源码包和 `SHA256SUMS`。在下载目录执行以下命令，然后将 `link-webkit-v0.1.0/link/webkit` 作为本地 Swift 包添加到应用。
+
+```sh
+shasum -a 256 -c SHA256SUMS
+tar -xzf link-webkit-v0.1.0-swift.tar.gz
+npm install ./arcships-rutis-page-endpoint-0.1.0.tgz ./arcships-rutis-link-webkit-0.1.0.tgz
+```
+
 首次加载可信页面前，为每个视图安装一个 [Swift 桥接器](../../link/webkit/README.zh-CN.md)，使用独立的内容控制器并预留 `rutis` 处理器名。配置准确的来源和预期页面 ID，仅允许该来源的主 frame 打开会话。
 
-从源码构建[页面适配器](../../link/webkit/web/README.zh-CN.md)。用 `createPageEndpoint('page', { servicesOnly: true })` 创建端点，注册服务后将 `sessions` 传给 `attachWebKit`。页面发起首次调用前，Swift 就能主动推送更新。导航会关闭旧文档的会话，销毁视图前执行 `await bridge.close()`。
+按[页面适配器示例](../../link/webkit/web/README.zh-CN.md)导入模块。用 `createPageEndpoint('page', { servicesOnly: true })` 创建端点，注册服务后将 `sessions` 传给 `attachWebKit`。页面发起首次调用前，Swift 就能主动推送更新。导航会关闭旧文档的会话，销毁视图前执行 `await bridge.close()`。
 
 ## WebRTC 浏览器与原生连接
 

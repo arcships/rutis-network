@@ -5,6 +5,9 @@ on:
       - 'link/binder/**'
       - 'link/rcp/kotlin/gradle/wrapper/**'
       - 'link/rcp/kotlin/gradlew'
+      - '.github/actions/package-mobile-link/**'
+      - '.github/workflows/release.yml'
+      - 'scripts/package-mobile-link.sh'
       - 'scripts/test-binder.sh'
       - '.github/workflows/binder.yml'
   push:
@@ -13,6 +16,9 @@ on:
       - 'link/binder/**'
       - 'link/rcp/kotlin/gradle/wrapper/**'
       - 'link/rcp/kotlin/gradlew'
+      - '.github/actions/package-mobile-link/**'
+      - '.github/workflows/release.yml'
+      - 'scripts/package-mobile-link.sh'
       - 'scripts/test-binder.sh'
       - '.github/workflows/binder.yml'
 
@@ -29,30 +35,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
-          distribution: temurin
-          java-version: '17'
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+          persist-credentials: false
+      - uses: ./.github/actions/package-mobile-link
         with:
-          repository: arcships/rutis
-          ref: 9ea3074d784fa3e5723ddd6c08db3bbb44d411ff # v0.25.2
-          path: .sdk/rutis
-      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
-        with:
-          packages: platform-tools platforms;android-34 build-tools;35.0.0 emulator system-images;android-36;google_apis;x86_64
-      - name: Run the Messenger channel tests and the independent demo apps
-        shell: bash
-        run: |
-          sudo chown "$(id -u)" /dev/kvm
-          # avdmanager and emulator can use different defaults for the SDK user directory.
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd -n rutis -p "$ANDROID_AVD_HOME/rutis.avd" -k 'system-images;android-36;google_apis;x86_64'
-          test -f "$ANDROID_AVD_HOME/rutis.avd/config.ini"
-          echo "path=$ANDROID_AVD_HOME/rutis.avd" > "$ANDROID_AVD_HOME/rutis.ini"
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx rutis
-          "$ANDROID_HOME/emulator/emulator" -avd rutis -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader &
-          trap 'adb emu kill || true' EXIT
-          timeout 240 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done'
-          RUTIS_SDK="$GITHUB_WORKSPACE/.sdk/rutis" scripts/test-binder.sh
+          tag: link/binder/v0.0.0-ci.1
