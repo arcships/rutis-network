@@ -47,6 +47,25 @@ test('separate consumers retain their own dependencies across expansion and relo
   assert.deepEqual(input.rows[0].config[0].inject, ['audit'])
 })
 
+test('QUIC roles consume only their credential service and keep local control labels', () => {
+  for (const role of ['dial', 'listen']) {
+    const input = {
+      rows: [
+        {
+          id: role,
+          name: 'go:link-quic-' + role,
+          isolate: { identity: 'local', events: 'control' },
+          config: { address: 'localhost:7443', credentialService: 'identity', lifecycleService: 'events' },
+        },
+      ],
+    }
+    assert.throws(() => prepareLinkConfig(input, true), /credentialService requires inject "identity"/)
+    const result = prepareLinkConfig(input)
+    assert.deepEqual(result.rows[0], { ...input.rows[0], inject: ['identity'] })
+    assert.deepEqual(prepareLinkConfig(result, true), result)
+  }
+})
+
 test('managed SSH attaches each isolated signer once and leaves the transport independent', () => {
   const input = {
     rows: [
