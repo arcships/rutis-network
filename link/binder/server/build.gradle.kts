@@ -21,7 +21,13 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
-    implementation(project(":library"))
+    val aar = providers.gradleProperty("binderAar").orNull
+    if (aar == null) {
+        implementation(project(":library"))
+    } else {
+        implementation(files(aar))
+        implementation("io.github.arcships:rutis:0.25.2")
+    }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     ksp("io.github.arcships:rutis-ksp:0.25.2")
 }

@@ -29,3 +29,7 @@ TS
   cp node_modules/@arcships/rutis-page-endpoint/dist/page.mjs node_modules/@arcships/rutis-link-webkit/dist/webkit.js assets/
 )
 RUTIS_WEBKIT_ASSETS="$work/assets" swift test --package-path link/webkit
+# A release publishes these exact installed archives, without running npm pack again.
+if [[ -n ${WEBKIT_PACK_DIR:-} ]]; then
+  cp "$work/"*.tgz "$WEBKIT_PACK_DIR/"
+fi
