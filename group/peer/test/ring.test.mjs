@@ -52,20 +52,34 @@ async function identity(env, name, serial) {
   return { ca: env.identity.ca, cert, key }
 }
 
-// A cold host reads the manifests of three freshly built Go executables
-// before its management service is callable.
-async function waitForPolicy(host, policy) {
+// A cold host and a newly mounted probe both need time to open their
+// management socket. Retry only connection setup, never an RPC failure.
+async function callWhenReady(host, service, method, ...args) {
   const deadline = Date.now() + 30_000
   while (Date.now() < deadline && host.child.exitCode === null && !host.child.signalCode) {
     try {
-      await policy.invoke('neighbors')
-      return
+      return await service.invoke(method, ...args)
     } catch (err) {
       if (err.code !== 'ENOENT' && err.code !== 'ECONNREFUSED') throw err
     }
     await delay(100)
   }
-  assert.fail('group service did not become ready\n' + host.output())
+  assert.fail(method + ' did not become ready\n' + host.output())
+}
+
+// A remote row also advertises its service through the other ring sessions.
+// Check every host before reusing the name for the next edge.
+async function waitForWithdrawal(host, member) {
+  const deadline = Date.now() + 5000
+  for (;;) {
+    const { stdout } = await host.rootCall('rutis/loader.status', [], 5000)
+    const service = JSON.parse(stdout).services.find((s) => s.name === 'witness')
+    if (!service) return
+    if (Date.now() >= deadline) {
+      assert.fail(`${member} still sees witness from ${service.provider}\n${host.output()}`)
+    }
+    await delay(25)
+  }
 }
 
 test(
@@ -115,21 +129,29 @@ test(
       )
       const policy = manager(env, 'plan-' + i, 'neighbors', group.isolate)
       group.config.push(control.ui, policy.ui)
-      const host = await startHost(env, member, [group])
+      // The same announcement can arrive via the third host before the direct
+      // session projects its row. Only the requested edge may answer this probe.
+      const isolate = { witness: 'direct' }
+      const probe = manager(env, 'rpc-' + i, 'witness', isolate)
+      const host = await startHost(env, member, [
+        group,
+        { id: 'probe', group: true, isolate, config: [probe.ui] },
+      ])
       t.after(() => {
         if (!t.passed) t.diagnostic(host.output())
       })
-      await waitForPolicy(host, policy)
-      nodes.push({ host, control, standby, policy, group })
+      await callWhenReady(host, policy, 'neighbors')
+      nodes.push({ host, probe, control, standby, policy, group })
     }
     async function checkRPC(i, step = 1) {
-      const { host } = nodes[i]
+      const { host, probe } = nodes[i]
       const next = members[(i + step) % members.length]
       const witness = row('witness', 'test/fixtures/witness.mjs', { proof: next })
       witness.name = (step === 1 ? 'out:' : 'reverse-out:') + witness.name
-      await host.rootCall('rutis/loader.create', [witness])
-      await host.call(next)
+      await host.rootCall('rutis/loader.create', [witness, 'probe'])
+      assert.deepEqual(await callWhenReady(host, probe, 'echo', 37), [next, 37])
       await host.rootCall('rutis/loader.remove', ['witness'])
+      await Promise.all(nodes.map(({ host }, index) => waitForWithdrawal(host, members[index])))
     }
     for (const [i, { control, standby, policy }] of nodes.entries()) {
       const next = members[(i + 1) % members.length],
