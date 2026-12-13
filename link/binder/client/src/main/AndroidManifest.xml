@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="arcships.binder.demo.server.BIND" />
+    <queries><package android:name="arcships.binder.demo.server" /></queries>
+    <application android:label="Rutis Binder client">
+        <activity android:name="arcships.binder.client.ClientActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

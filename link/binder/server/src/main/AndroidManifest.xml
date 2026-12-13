@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="arcships.binder.demo.server.BIND"
+                android:protectionLevel="signature" />
+    <application android:label="Rutis Binder service">
+        <service android:name="arcships.binder.server.EchoService"
+                 android:exported="true"
+                 android:permission="arcships.binder.demo.server.BIND" />
+    </application>
+</manifest>
