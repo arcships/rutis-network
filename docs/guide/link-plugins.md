@@ -29,6 +29,10 @@ Go 嵌入方的 `Provider` 可通过 `Credentials.WSSRoots` 为每次出站 WSS 
 
 设备双方持有已验证的对端公钥，并要求转发中继只能看到会话密文时，可使用 RCP。每台设备对应一行及一个 session。WebSocket 插件用于通用 WSS 端点，gRPC 插件提供云端注册与路由。Android 的 Kotlin 协程和 iOS 的 Swift Task 均可持有一条 RCP 连接，在双方确认准入后逐条收发消息。使用 rutis 0.25 的 `RcpHostLink`（Kotlin）或 `RCPHostLink`（Swift）可将通道交给 `RutisApp` 并挂载服务。[RCP 配置、凭证刷新及故障行为](../../link/rcp/README.zh-CN.md)
 
+## Go 原生 QUIC
+
+用 `go:link-quic-listen` 和 `go:link-quic-dial` 在 UDP 地址上建立 QUIC v1 双向流。两端都验证证书链，拨号端另行验证主机名。可指定 `ca`、`cert`、`key` 文件，或通过隔离的 `credentialService.acquire(role)` 提供 PEM 字节。通过准入后，每条流使用 TCP 分帧桥打开独立会话。连接行负责断线重拨，证书仅用于连接准入。[双端配置、控制和真实宿主测试](../../link/quic/README.zh-CN.md)
+
 ## Go WebSocket
 
 WSS 可配置 `credentialService`。拨号端每次调用 `acquire(address)`，监听端预留名额并检查 Upgrade 后调用 `redeem(path, token)`。签发方在此方法内完成单次兑换，返回公开的 `grant` 和可选在线期限 `onlineUntil`。文件 bearer 的授权名为 `bearer`，匿名 WS 用连接句柄关闭。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)

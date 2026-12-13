@@ -1,6 +1,56 @@
-# 原生 QUIC 流
+# 原生 QUIC 连接
 
-`internal/transport` 实现 #105 的流建立过程。原生 rutis 插件可以把返回的 `net.Conn` 交给共用的长度前缀会话桥。独立宿主插件及安装包由 [#105](https://github.com/arcships/rutis-network/issues/105) 跟踪。[English](README.md)
+Go 拨号与监听插件通过 UDP 和双向 TLS 连接两个 rutis 宿主。每条连接通过[共享分帧桥](../tcp/bridge.go)承载一个会话。使用 Go 1.26 及以上版本和 rutis-host 0.23.0。[English](README.md)
+
+## 本机双宿主
+
+在 `link/quic` 中构建。以下示例使用两个独立宿主配置、一份私有 CA 和两套 PEM 密钥及证书，分别用于服务端和客户端认证。服务端证书的 DNS 名需包含 `localhost`。在证书及 `plugins/go` 所在目录启动两个宿主。
+
+```sh
+go build -o ./plugins/go/link-quic ./cmd/link-quic
+```
+
+将监听端配置保存为 `server.json`。端口填 0 时自动选择可用 UDP 端口，监听端会输出实际绑定地址。
+
+```json
+{
+  "id": "server",
+  "runtimes": { "go": { "dir": "./plugins/go" } },
+  "rows": [
+    {
+      "id": "in", "name": "go:link-quic-listen",
+      "config": { "address": "127.0.0.1:7443", "ca": "ca.pem", "cert": "server.pem", "key": "server.key" }
+    }
+  ]
+}
+```
+
+将拨号端配置保存为 `client.json`。省略 `serverName` 时，拨号端校验 `address` 中的主机名或 IP。
+
+```json
+{
+  "id": "client",
+  "runtimes": { "go": { "dir": "./plugins/go" } },
+  "rows": [
+    {
+      "id": "out", "name": "go:link-quic-dial",
+      "config": {
+        "address": "127.0.0.1:7443", "serverName": "localhost",
+        "ca": "ca.pem", "cert": "client.pem", "key": "client.key"
+      }
+    }
+  ]
+}
+```
+
+分别在两个终端运行 `rutis-host run server.json` 和 `rutis-host run client.json`。在宿主中增加自己的服务行即可使用。[宿主测试](test/hosts.test.mjs)会生成临时凭据并验证双向服务调用。安装 Node.js、Go 和 OpenSSL 后，在仓库根目录依次运行 `npm ci --prefix link/tcp/node` 和 `make integration-quic` 可复现。
+
+## 凭据与生命周期
+
+- 如需宿主注入，移除三个文件路径，设置 `credentialService` 为本地服务名，在连接行的 `inject` 声明该服务，并在连接行和提供方的 `isolate` 中为它指定相同的私有标签。每次拨号调用 `acquire("dial")`，每次收到 TLS 握手调用 `acquire("listen")`，均返回 `{ca, cert, key}` PEM 字节。文件模式的监听器在每次绑定时读取凭据，轮换文件后需重载该行。
+- 文件尚未就绪、监听端晚启动或断连后，在 500 毫秒至 30 秒之间退避重试。出现 `invalid-credentials` 时检查本地 PEM 和凭据提供方，出现 `certificate-rejected` 时核对服务端证书链和名称，超时时检查 UDP 路径。卸载连接行会取消该行的尝试并关闭所属连接。
+- 可以在私有作用域内用 `lifecycleService` 提供[本地控制](../lifecycle/README.zh-CN.md)。对端授权标识为 `spki:` 加已验证的叶证书 SubjectPublicKeyInfo 的 SHA-256 小写十六进制摘要。会话身份由对端在 Hello 中注册。每个监听行最多同时处理 32 个客户端，含等待建流的连接。Go SDK 对每行只暴露一个可寻址的会话句柄，不支持同 ID 顶替。
+- 独立对端 RPC、多连接撤权验收和安装包由 [#105](https://github.com/arcships/rutis-network/issues/105) 继续跟踪。
 
 ## 独立对端的线协议
 

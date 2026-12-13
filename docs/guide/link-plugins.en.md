@@ -29,6 +29,10 @@ An embedded Go `Provider` can supply `Credentials.WSSRoots` for the carrier on e
 
 Use RCP when both devices pin each other’s public keys and session traffic must stay encrypted across a forwarding relay. One row owns one device session. A WebSocket link handles ordinary WSS endpoints, and the gRPC link supports cloud registration and routing. Android apps can own a link in a Kotlin coroutine and iOS apps in a Swift task. On rutis 0.25, pass the admitted channel to `RutisApp` with Kotlin `RcpHostLink` or Swift `RCPHostLink` to host services. [RCP configuration, credential refresh and failure behavior](../../link/rcp/README.md)
 
+## Go native QUIC
+
+Use `go:link-quic-listen` and `go:link-quic-dial` to establish a bidirectional QUIC v1 stream at a UDP address. Both endpoints verify the certificate chain, and the dialer checks the server name. Provide `ca`, `cert` and `key` files or inject PEM bytes through an isolated `credentialService.acquire(role)`. Each admitted stream opens its own session through the TCP frame bridge. The adapter handles reconnection and uses certificates only for admission. [Configuration, controls and real host tests](../../link/quic/README.md)
+
 ## Go WebSocket
 
 Configure `credentialService` for WSS. The dialer calls `acquire(address)` per attempt. The listener reserves capacity and validates the Upgrade before `redeem(path, token)`. The issuer atomically redeems any single-use proof in this call and returns a public `grant` and optional `onlineUntil`. File-backed bearer uses the row-local grant `bearer`. Close anonymous WS by connection handle. [Local controls and cursors](../../link/lifecycle/README.md)

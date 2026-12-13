@@ -22,7 +22,11 @@ func config(server bool) *quic.Config {
 	if server {
 		streams = 1
 	}
-	return &quic.Config{Versions: []quic.Version{quic.Version1}, MaxIncomingStreams: streams, MaxIncomingUniStreams: -1}
+	return &quic.Config{
+		Versions:           []quic.Version{quic.Version1},
+		MaxIncomingStreams: streams, MaxIncomingUniStreams: -1,
+		KeepAlivePeriod: 10 * time.Second,
+	}
 }
 
 func secure(config *tls.Config) (*tls.Config, error) {
@@ -34,7 +38,7 @@ func secure(config *tls.Config) (*tls.Config, error) {
 	return next, nil
 }
 
-func Listen(address string, security *tls.Config) (*quic.Listener, error) {
+func listenerConfig(security *tls.Config) (*tls.Config, error) {
 	next, err := secure(security)
 	if err != nil {
 		return nil, err
@@ -46,7 +50,32 @@ func Listen(address string, security *tls.Config) (*quic.Listener, error) {
 		return nil, errors.New("client trust roots are required")
 	}
 	next.ClientAuth = tls.RequireAndVerifyClientCert
+	return next, nil
+}
+
+func Listen(address string, security *tls.Config) (*quic.Listener, error) {
+	next, err := listenerConfig(security)
+	if err != nil {
+		return nil, err
+	}
 	return quic.ListenAddr(address, next, config(true))
+}
+
+// ListenWithCredentials refreshes the key pair and trust roots together at
+// ClientHello. The provider cannot change ALPN or disable client verification.
+func ListenWithCredentials(address string, load func(context.Context) (*tls.Config, error)) (*quic.Listener, error) {
+	base := &tls.Config{
+		MinVersion: tls.VersionTLS13, NextProtos: []string{ALPN},
+		ClientAuth: tls.RequireAndVerifyClientCert, SessionTicketsDisabled: true,
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			security, err := load(hello.Context())
+			if err != nil {
+				return nil, err
+			}
+			return listenerConfig(security)
+		},
+	}
+	return quic.ListenAddr(address, base, config(true))
 }
 
 func Dial(ctx context.Context, address string, security *tls.Config) (net.Conn, error) {

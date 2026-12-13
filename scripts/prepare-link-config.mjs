@@ -9,6 +9,8 @@ const serviceFields = new Map([
   ['go:link-cloudflared', ['credentialService', 'tcpService']],
   ['go:link-grpc', ['credentialService']],
   ['go:link-rcp', ['credentialService', 'tlsService']],
+  ['go:link-quic-dial', ['credentialService']],
+  ['go:link-quic-listen', ['credentialService']],
   ['go:link-tcp-dial', ['credentialService']],
   ['go:link-tcp-listen', ['credentialService']],
   ['go:link-tcp-attach', ['controlService', 'controlReceiver']],
