@@ -32,6 +32,7 @@ The operator maintains one admission rule. The application decides which service
 | A Swift app embeds a trusted web page | Connect the main frame with [WKWebView](link/webkit/README.md) and call page services from Swift. |
 | Part of the application runs in a browser | Make calls in both directions between a page and a native host or another page. [WebRTC](docs/design/08-link-webrtc.en.md) |
 | Two hosts can only dial out and have access to a cloud relay | Pair the hosts through a regional gRPC relay. [Deployment and failover](docs/guide/grpc-cloud.en.md) |
+| Devices use an existing MQTT broker | Use the [MQTT 5 service](protocol/mqtt/README.md) to subscribe to readings, publish commands and receive device replies. |
 | A Go cloud service already exposes a gRPC endpoint | Embed the plugin in the service and reuse its listener. [gRPC](docs/design/07-link-grpc.en.md) |
 | An internal service already uses Cloudflare Tunnel | Connect through the existing named tunnel and Cloudflare Access. [Cloudflare Tunnel](docs/design/05-cloudflare-plugin-control.en.md) |
 | A native application uses a standard QUIC library | Use mutual TLS and a reliable stream. [Native QUIC and standalone example](link/quic/README.md) |
