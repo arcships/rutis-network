@@ -1,0 +1,59 @@
+name: Android ADB
+on:
+  pull_request:
+    paths: ['link/adb/**', 'link/tcp/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/adb.yml']
+  push:
+    branches: [main]
+    paths: ['link/adb/**', 'link/tcp/**', 'link/lifecycle/**', 'scripts/in-go-module.sh', 'scripts/integration-reporter.mjs', '.go-version', '.github/workflows/adb.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adb-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  hosts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: |
+            link/adb/go.sum
+            link/tcp/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.18.0'
+          cache: npm
+          cache-dependency-path: link/tcp/node/package-lock.json
+      - run: npm ci --prefix link/tcp/node
+      - name: Warm the Go build cache before the timed host test
+        run: sh scripts/in-go-module.sh link/adb go build -mod=readonly ./cmd/link-adb ../tcp/cmd/link-tcp
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools emulator system-images;android-36;google_apis;x86_64
+      - name: Exercise both directions on a dedicated Android 16 emulator
+        shell: bash
+        env:
+          RUTIS_ADB_EMULATOR: emulator-5554
+        run: |
+          if [[ ! -w /dev/kvm ]]; then sudo -n chown "$(id -u)" /dev/kvm; fi
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n usb -p "$ANDROID_AVD_HOME/usb.avd" -k 'system-images;android-36;google_apis;x86_64'
+          test -f "$ANDROID_AVD_HOME/usb.avd/config.ini"
+          printf 'path=%s/usb.avd\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/usb.ini"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd usb -port 5554 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader &
+          trap 'adb -s "$RUTIS_ADB_EMULATOR" emu kill || true' EXIT
+          timeout 240 adb -s "$RUTIS_ADB_EMULATOR" wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done'
+          adb version
+          sh scripts/in-go-module.sh link/adb node --test --test-reporter=../../scripts/integration-reporter.mjs test/hosts.test.mjs
