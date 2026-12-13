@@ -52,7 +52,10 @@ func independentPeer(t *testing.T, security *tls.Config, adapterDials bool) (net
 	var listener *quic.Listener
 	var err error
 	if adapterDials {
-		listener, err = quic.ListenAddr("127.0.0.1:0", security, nil)
+		// A deliberately small receive window also exercises bridge backpressure.
+		listener, err = quic.ListenAddr("127.0.0.1:0", security, &quic.Config{
+			InitialStreamReceiveWindow: 4096, MaxStreamReceiveWindow: 4096,
+		})
 	} else {
 		listener, err = transport.Listen("127.0.0.1:0", security)
 	}
