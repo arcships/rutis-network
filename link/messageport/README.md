@@ -23,4 +23,34 @@ iframe.addEventListener('load', () => void link.close(), { once: true })
 
 Each binary `ArrayBuffer` carries one rutis message of up to 16 MiB. Each direction permits one outstanding message. After `near.receive` completes the receiver replies with the string `rutis-port/1:ack`; the sender can then send again. The string `rutis-port/1:close` ends the session. An invalid control, overlapping delivery, oversized payload or message decoding error closes that port. Closing during mount rejects the pending `ready` promise and releases the port immediately. When the host eventually returns the session it is ended once.
 
-Run `npm ci && npm run test:unit && npm pack` in this directory and install Chromium with `npx playwright install chromium`. From the repository root run `make integration-messageport`. This packs the page endpoint and transport, installs both archives offline in a new TypeScript project, and runs the same service in a Worker and iframe. Both make bidirectional calls and the Worker remains callable after the iframe reloads. Electron and Android WebView are tracked in [#106](https://github.com/arcships/rutis-network/issues/106).
+Run `npm ci && npm run test:unit && npm pack` in this directory and install Chromium with `npx playwright install chromium`. From the repository root run `make integration-messageport`. This packs the page endpoint and transport, installs both archives offline in a new TypeScript project, and runs the same service in a Worker and iframe. Both make bidirectional calls and the Worker remains callable after the iframe reloads. Host integration is tracked in [#106](https://github.com/arcships/rutis-network/issues/106).
+
+## Electron main process and renderer
+
+Use `attachMessagePort` on both sides. The main process accepts Electron's [MessagePortMain](https://www.electronjs.org/docs/latest/api/message-port-main) directly. The renderer uses a DOM port and the same [page service](test/browser/peer.mjs) as the Worker and iframe. Electron is only installed for this test.
+
+After the approved document loads, check the exact URL of its main frame and give it a fresh port. The [main process example](test/electron/main.mjs) also closes the link on main-frame navigation, renderer exit and window disposal.
+
+```js
+import { MessageChannelMain } from 'electron'
+import { attachMessagePort } from '@arcships/rutis-link-messageport'
+
+function connect(frame, expectedURL, endpoint) {
+  if (frame.url !== expectedURL) throw Error('unexpected renderer')
+  const { port1, port2 } = new MessageChannelMain()
+  const link = attachMessagePort(port1, endpoint.sessions)
+  frame.postMessage('rutis-port', 'panel', [port2])
+  return link
+}
+```
+
+Keep `contextIsolation` and `sandbox` enabled and `nodeIntegration` disabled. The [preload](test/electron/preload.cjs) forwards the port to the document’s origin, keeping IPC private. The [renderer](test/electron/renderer.mjs) verifies the source window and origin and accepts one port. Transfer the port itself. Send each binary payload by structured clone to keep it readable in the main process.
+
+Run the following from the repository root with Node.js 22.18+ in a graphical session. The test installs two locally built archives in an isolated directory. It verifies bidirectional calls in two windows, pending and stale calls during reload, and continued RPC through the other window after destruction.
+
+```sh
+npm ci --prefix link/page
+npm ci --prefix link/messageport
+npm ci --prefix link/messageport/test/electron
+npm run test:electron --prefix link/messageport
+```

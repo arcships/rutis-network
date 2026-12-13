@@ -1,0 +1,8 @@
+{
+  "name": "rutis-messageport-electron-test",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "electron": "45.7.0"
+  }
+}
