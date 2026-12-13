@@ -54,10 +54,10 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | RCP | [v0.2.0](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.0) | 0.25.1 | Go、Kotlin、Swift 三组配对，桌面及 Android/iOS 模拟器均通过直连、中继双向 RPC。 |
 | RCP | [v0.2.1](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.1) | 0.25.2 | Go、Kotlin、Swift 在桌面和 Android/iOS 模拟器上通过 12 个直连或中继双向 RPC 场景，以及 8 个撤权与进程重启场景。[验收记录](https://github.com/arcships/rutis-network/pull/112) |
 | TCP、WSS、gRPC | v0.3.0、v0.3.0、v0.4.0 | 0.23.0 | Linux 原生 rutis 宿主加载 Go 插件。[集成测试](https://github.com/arcships/rutis-network/actions/workflows/integration.yml) |
-| 原生 QUIC | v0.1.0 候选版 | 0.23.0 | 独立 quic-go 对端与 rutis-host 互换角色。归档安装验收覆盖 macOS arm64、Linux arm64 和模拟的 Linux amd64。[验收方法](link/quic/README.zh-CN.md) |
+| 原生 QUIC | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/quic/v0.1.0) | 0.23.0 | rutis-host 与独立 quic-go 对端互换拨号和监听角色。Linux 和 macOS 的 arm64、amd64 归档通过安装和 RPC 验收。macOS amd64 使用 Rosetta。Windows amd64 仅检查归档和二进制。[验收记录](https://github.com/arcships/rutis-network/issues/105) |
 | WebRTC | v0.2.1 | 0.23.0 | Linux 上的 Go/Pion、Chromium 和 Firefox 浏览器端点。[集成测试](link/webrtc/web) |
 | SSH、Tailscale、Cloudflared、libp2p | v0.2.1、v0.3.0、v0.2.1、v0.2.1 | 0.23.0 | Go 适配器，各角色及外部服务的验证范围见[逐项验收记录](https://github.com/arcships/rutis-network/issues/47#issuecomment-7301167221)。 |
-| MessagePort | v0.1.0 候选版 | JS 0.23.0、Kotlin 0.25.2 | Chromium Worker 和 iframe、Electron 45.7、Android 16 模拟器上的 WebView 134。[宿主验收](link/messageport/README.zh-CN.md) |
+| MessagePort | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/messageport/v0.1.0) | JS 0.23.0、Kotlin 0.25.2 | 正式 npm 包和 Android AAR 在 Chromium Worker 与 iframe、Electron 45.7.0、Android 16 模拟器的 WebView 134 上完成互通验收。[验收记录](https://github.com/arcships/rutis-network/issues/106) |
 | mDNS、peer group | 均为 v0.1.2 | 0.23.0 | macOS 上的三个原生宿主，通过 mDNS 和 TCP/mTLS 组网。[环形组网测试](group/peer/test/ring.test.mjs) |
 | 共享生命周期库 | v0.2.0 | 0.23.0 | Go 库，由模块测试和使用它的适配器覆盖。[生命周期测试](link/lifecycle) |
 
@@ -74,7 +74,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | `make fmt-check` | 列出需要格式化的文件，有差异时以非零状态退出，源文件保持原样。 |
 | `make test` | 逐模块运行 Go 短测试，逐 TypeScript 工程运行 Vitest 单测。 |
 | `make check` | 依次执行格式检查、Go vet、严格 TypeScript 类型检查和快速测试。 |
-| `make integration` | 运行 TCP、WebSocket、RCP、gRPC 真实宿主和 WebRTC 浏览器、TURN 集成测试。设置 `MDNS_TEST_INTERFACE` 会一起运行三宿主 mTLS 环网。在 macOS 上可用 `MDNS_TEST_INTERFACE=lo0 make integration-peer-group` 单独运行环网。 |
+| `make integration` | 运行 TCP、QUIC、WebSocket、RCP、gRPC 真实宿主测试、MessagePort 浏览器测试以及 WebRTC 浏览器和 TURN 测试。设置 `MDNS_TEST_INTERFACE` 会一起运行三宿主 mTLS 环网。在 macOS 上可用 `MDNS_TEST_INTERFACE=lo0 make integration-peer-group` 单独运行环网。 |
 
 根命令和 Linux PR 任务都使用 [.go-version](.go-version) 指定的 Go 1.27.4，包括该版本的 gofmt。在仓库根运行 `export GOTOOLCHAIN="go$(cat .go-version)"`，可让当前终端中单独执行的 Go 命令也使用相同版本。各模块的 `go.mod` 声明面向使用者的最低 Go 版本。依赖 TCP bridge 的模块通过临时 Go 工作区使用当前检出的源码。可用 `make go-check GO_MODULES=link/ssh` 或 `make typecheck ts-test TS_PACKAGES=link/webrtc/web` 单独复现一项任务。两个包均可用 `npm run test:delivery` 验证开发重载和打包安装。
 

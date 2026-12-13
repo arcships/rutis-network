@@ -54,10 +54,10 @@ The modules release independently. These builds use session protocol 5 and plugi
 | RCP | [v0.2.0](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.0) | 0.25.1 | Go, Kotlin and Swift. All three pairs passed bidirectional RPC over direct and relay on desktop and the Android/iOS simulators. |
 | RCP | [v0.2.1](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.1) | 0.25.2 | Go, Kotlin and Swift passed 12 bidirectional RPC cases over direct and relay connections on desktop and the Android/iOS simulators, plus 8 revocation and restart cases. [Acceptance results](https://github.com/arcships/rutis-network/pull/112) |
 | TCP, WSS, gRPC | v0.3.0, v0.3.0, v0.4.0 | 0.23.0 | Native rutis hosts on Linux with Go plugins. [Transport integration](https://github.com/arcships/rutis-network/actions/workflows/integration.yml) |
-| Native QUIC | v0.1.0 candidate | 0.23.0 | Standalone quic-go peer and rutis-host in both roles. Installed archives exercised on macOS arm64 and Linux arm64 and amd64 (emulated). [Acceptance tests](link/quic/README.md) |
+| Native QUIC | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/quic/v0.1.0) | 0.23.0 | rutis-host and an independent quic-go peer in both roles. Installed archives passed RPC tests on Linux and macOS (arm64 and amd64, with Rosetta on macOS amd64). Windows amd64 coverage was limited to archive and binary checks. [Results](https://github.com/arcships/rutis-network/issues/105) |
 | WebRTC | v0.2.1 | 0.23.0 | Go/Pion and browser endpoints on Linux, Chromium and Firefox. [Integration suite](link/webrtc/web) |
 | SSH, Tailscale, Cloudflared, libp2p | v0.2.1, v0.3.0, v0.2.1, v0.2.1 | 0.23.0 | Go adapters. See individual lifecycle results for the tested roles and external services. [Acceptance record](https://github.com/arcships/rutis-network/issues/47#issuecomment-7301167221) |
-| MessagePort | v0.1.0 candidate | JS 0.23.0, Kotlin 0.25.2 | Chromium Worker and iframe, Electron 45.7 and Android 16 emulator with WebView 134. [Host tests](link/messageport/README.md) |
+| MessagePort | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/messageport/v0.1.0) | JS 0.23.0, Kotlin 0.25.2 | Installed npm packages in a Chromium Worker and iframe and in Electron 45.7.0. The Android AAR and page packages passed on an Android 16 emulator with WebView 134. [Results](https://github.com/arcships/rutis-network/issues/106) |
 | mDNS, peer group | v0.1.2 each | 0.23.0 | Three native hosts on macOS using mDNS and TCP/mTLS. [Ring test](group/peer/test/ring.test.mjs) |
 | Shared lifecycle library | v0.2.0 | 0.23.0 | Go library tested in its module and by the adapters. [Lifecycle tests](link/lifecycle) |
 
@@ -74,7 +74,7 @@ From the repository root, use Git, Make, Go with toolchain selection enabled, an
 | `make fmt-check` | List files that need formatting and exit with an error if any do. Leaves source files untouched. |
 | `make test` | Run Go short tests in each module and Vitest unit tests in each TypeScript package. |
 | `make check` | Check formatting, run Go vet and strict TypeScript checks, then run the fast tests. |
-| `make integration` | Run the TCP, WebSocket, RCP and gRPC host suites and WebRTC browser/TURN integration suites. Set `MDNS_TEST_INTERFACE` to include the three-host mTLS ring, or run it separately with `MDNS_TEST_INTERFACE=lo0 make integration-peer-group` on macOS. |
+| `make integration` | Run TCP, QUIC, WebSocket, RCP and gRPC host tests, MessagePort browser tests and WebRTC browser/TURN tests. Set `MDNS_TEST_INTERFACE` to include the three-host mTLS ring, or run it separately with `MDNS_TEST_INTERFACE=lo0 make integration-peer-group` on macOS. |
 
 The root commands and Linux PR jobs use Go 1.27.4 from [.go-version](.go-version), including its gofmt. To use that toolchain for standalone commands in the same shell, run `export GOTOOLCHAIN="go$(cat .go-version)"` from the repository root. Each module's `go.mod` declares its minimum Go version for consumers. Checks for modules that depend on the TCP bridge use the checked-out bridge in a temporary Go workspace. For a single job, run e.g. `make go-check GO_MODULES=link/ssh` or `make typecheck ts-test TS_PACKAGES=link/webrtc/web`. Both packages provide `npm run test:delivery` for development reload and tarball installation.
 

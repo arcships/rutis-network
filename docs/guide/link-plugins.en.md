@@ -31,6 +31,8 @@ Use RCP when both devices pin each other’s public keys and session traffic mus
 
 ## Go native QUIC
 
+Download the archive for your platform and `SHA256SUMS` from [QUIC v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/quic/v0.1.0). Verify the SHA-256 digest and place the executable from `plugins/go/` in the `runtimes.go.dir` configured for rutis-host 0.23.0. One binary provides both roles.
+
 Use `go:link-quic-listen` and `go:link-quic-dial` to establish a bidirectional QUIC v1 stream at a UDP address. Both endpoints verify the certificate chain, and the dialer checks the server name. Provide `ca`, `cert` and `key` files or inject PEM bytes through an isolated `credentialService.acquire(role)`. Each admitted stream opens its own session through the TCP frame bridge. The adapter handles reconnection and uses certificates only for admission. [Configuration, controls and real host tests](../../link/quic/README.md)
 
 ## Go WebSocket
@@ -64,6 +66,14 @@ A profile may select `hostKeySHA256` with the complete OpenSSH `SHA256:…` fing
 `go:link-ssh-dial` reaches a target listener through SSH. To use a VPS relay, the receiving host can run `go:link-ssh-listen` to accept rutis sessions on a remote loopback bind or `go:link-ssh-tunnel` to forward incoming streams to an existing TCP service. Both endpoints dial the existing SSH port on the VPS. Each row provides its own configuration, start, stop, status and reconnect controls. [Host configuration, controls and tests](../design/03-link-ssh.en.md)
 
 ## Page endpoints and MessagePort
+
+Download the two `.tgz` files and `SHA256SUMS` from [MessagePort v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/messageport/v0.1.0). Verify the digests and run the command below in the download directory. Applications with their own `sessions.open` provider can install just the transport archive.
+
+```sh
+npm install ./arcships-rutis-page-endpoint-0.1.0.tgz ./arcships-rutis-link-messageport-0.1.0.tgz
+```
+
+The [Electron main process](../../link/messageport/README.md) accepts `MessagePortMain` directly. Keep sandboxing and context isolation enabled in the renderer. For [Android WebView](../../link/messageport/android/README.md), also download and verify the AAR from the same release. Enable `servicesOnly` in both the Kotlin 0.25.2 app and the page endpoint.
 
 For a Worker or iframe, attach a fresh, admitted port with `attachMessagePort(port, endpoint.sessions)`. Create one endpoint per session with `createPageEndpoint(id)` from `@arcships/rutis-page-endpoint`. The host checks the destination and closes the old link on navigation or teardown. WebRTC callers can keep importing the same function from `@arcships/rutis-link-webrtc`. [Build and install from source](../../link/page/README.md) · [Port protocol and browser tests](../../link/messageport/README.md)
 
