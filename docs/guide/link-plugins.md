@@ -85,6 +85,10 @@ npm install ./arcships-rutis-page-endpoint-0.1.0.tgz ./arcships-rutis-link-messa
 
 Worker 或 iframe 通过 `attachMessagePort(port, endpoint.sessions)` 挂接新的已准入端口。每个会话调用 `@arcships/rutis-page-endpoint` 中的 `createPageEndpoint(id)` 创建独立端点。宿主核对交付目标，在导航或销毁时关闭旧连接。已有 WebRTC 调用方可继续从 `@arcships/rutis-link-webrtc` 导入同名函数。[源码构建和安装](../../link/page/README.zh-CN.md) · [端口协议和浏览器验收](../../link/messageport/README.zh-CN.md)
 
+## iOS USB 与 usbmuxd
+
+[go:link-usbmuxd](../../link/usbmuxd/README.zh-CN.md) 在 macOS 上通过 UDID 选择已信任的 USB 设备。每行管理独立的 `iproxy` 回环转发、mTLS 和 TCP OPEN。设备掉线或进程退出后重新验证配对和准入，卸载只回收本行进程。
+
 ## WKWebView
 
 下载 [WebKit v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/webkit/v0.1.0) 的两个 npm 包、Swift 源码包和 `SHA256SUMS`。在下载目录执行以下命令，然后将 `link-webkit-v0.1.0/link/webkit` 作为本地 Swift 包添加到应用。

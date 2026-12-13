@@ -85,6 +85,10 @@ The [Electron main process](../../link/messageport/README.md) accepts `MessagePo
 
 For a Worker or iframe, attach a fresh, admitted port with `attachMessagePort(port, endpoint.sessions)`. Create one endpoint per session with `createPageEndpoint(id)` from `@arcships/rutis-page-endpoint`. The host checks the destination and closes the old link on navigation or teardown. WebRTC callers can keep importing the same function from `@arcships/rutis-link-webrtc`. [Build and install from source](../../link/page/README.md) · [Port protocol and browser tests](../../link/messageport/README.md)
 
+## iOS USB and usbmuxd
+
+[go:link-usbmuxd](../../link/usbmuxd/README.md) selects a trusted USB device by UDID on macOS. Each row manages its own loopback `iproxy`, mTLS and TCP OPEN. Device loss or child exit triggers fresh pairing validation and admission. Unload reaps only the row’s child.
+
 ## WKWebView
 
 Download both npm packages, the Swift source archive and `SHA256SUMS` from [WebKit v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/webkit/v0.1.0). Run the following commands in the download directory, then add `link-webkit-v0.1.0/link/webkit` as a local Swift package.
