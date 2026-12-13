@@ -92,6 +92,11 @@ jobs:
         if: matrix.suite.transport != 'rcp'
         env:
           MDNS_TEST_INTERFACE: ${{ matrix.suite.transport == 'peer-group' && 'lo0' || '' }}
+      - name: Electron main process and isolated renderers
+        if: matrix.suite.transport == 'messageport'
+        run: |
+          npm ci --prefix link/messageport/test/electron
+          npm run test:electron --prefix link/messageport
       - name: RCP hosts and reconnect lifecycle
         if: matrix.suite.transport == 'rcp'
         run: make integration-rcp-hosts
@@ -101,3 +106,40 @@ jobs:
       - name: Go RCP fault matrix (relay)
         if: ${{ !cancelled() && matrix.suite.transport == 'rcp' && steps.install.outcome == 'success' }}
         run: make integration-rcp-relay
+
+  webview:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.suites).*.transport, 'messageport')
+    name: Integration / Android WebView
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.18.0'
+          package-manager-cache: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: arcships/rutis
+          ref: 9ea3074d784fa3e5723ddd6c08db3bbb44d411ff # v0.25.2
+          path: .sdk/rutis
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools platforms;android-34 build-tools;35.0.0 emulator system-images;android-36;google_apis;x86_64
+      - name: Exercise the Kotlin link and the shared page in Android WebView
+        shell: bash
+        run: |
+          npm ci --prefix link/page
+          npm ci --prefix link/messageport
+          sudo chown "$(id -u)" /dev/kvm
+          echo no | avdmanager create avd -n rutis -k 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd rutis -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect &
+          trap 'adb emu kill || true' EXIT
+          timeout 240 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done'
+          adb shell dumpsys webviewupdate | sed -n '1,5p'
+          RUTIS_SDK="$GITHUB_WORKSPACE/.sdk/rutis" make integration-messageport-android

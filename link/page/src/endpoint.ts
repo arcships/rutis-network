@@ -64,10 +64,12 @@ function mapFunctions(
 export function createPageEndpoint(
   id: string,
   {
+    servicesOnly = false,
     onServiceError = ({ service, operation }) => console.warn(`rutis: ${operation} rejected for ${service}`),
-  }: { onServiceError?: (event: ServiceError) => void } = {},
+  }: { servicesOnly?: boolean; onServiceError?: (event: ServiceError) => void } = {},
 ) {
   if (typeof id !== 'string' || !ENDPOINT_ID.test(id)) throw Error('invalid endpoint id')
+  if (typeof servicesOnly !== 'boolean') throw Error('invalid servicesOnly option')
   if (typeof onServiceError !== 'function') throw Error('invalid service error handler')
   const local = new Map<string, Entry>()
   // A returned reference must travel home as the exact function rutis gave
@@ -139,7 +141,7 @@ export function createPageEndpoint(
       serviceEpoch: number | undefined
     const connection = { remote, announce, withdraw }
     const session = new Session({
-      endpoint: { local: id },
+      endpoint: { local: id, declare: servicesOnly ? ['app-services'] : [] },
       dispatch,
       maxTransfer: 16 << 20,
       pump() {

@@ -4,7 +4,7 @@ export GOTOOLCHAIN := go$(strip $(shell cat .go-version))
 # Discover checked-in projects, including new plugins outside link/.
 GO_MODULES := $(patsubst %/go.mod,%,$(wildcard $(shell git ls-files '*/go.mod')))
 # A plugin with a missing npm lockfile must still reach npm ci.
-TS_PROJECT_FILES := $(wildcard $(shell git ls-files '*/package-lock.json' '*/tsdown.config.*' ':!link/rcp/testdata/host/package-lock.json'))
+TS_PROJECT_FILES := $(wildcard $(shell git ls-files '*/package-lock.json' '*/tsdown.config.*' ':!link/rcp/testdata/host/package-lock.json' ':!link/messageport/test/electron/package-lock.json'))
 TS_PACKAGES := $(sort $(patsubst %/,%,$(dir $(TS_PROJECT_FILES))))
 
 .PHONY: setup fmt fmt-check check test go-check go-vet go-test ts-setup typecheck ts-test list-go list-ts
@@ -101,3 +101,9 @@ integration-rcp-candidate:
 integration-messageport:
 	npm ci --prefix link/page
 	node --test link/messageport/test/browser.mjs
+
+.PHONY: integration-messageport-android
+integration-messageport-android:
+	npm run build --prefix link/page
+	npm run build --prefix link/messageport
+	cd link/messageport/android && ../../rcp/kotlin/gradlew assembleRelease connectedDebugAndroidTest

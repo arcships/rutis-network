@@ -28,6 +28,14 @@ function connect(t, left, right) {
   return frames
 }
 
+test('the app-services capability is opt-in for application peers', async (t) => {
+  const frames = connect(t, createPageEndpoint('page', { servicesOnly: true }), createPageEndpoint('legacy'))
+  await tick()
+  const hello = frames.filter((f) => f.op === 'hello')
+  assert.equal(hello.length, 2)
+  for (const frame of hello) assert.equal(frame.capabilities.includes('app-services'), frame.from === 'left')
+})
+
 test('a name collision leaves other RPCs running and clears when a provider withdraws', async (t) => {
   const errors = []
   const options = { onServiceError: (issue) => errors.push(issue) }

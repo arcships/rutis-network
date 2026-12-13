@@ -54,3 +54,7 @@ npm ci --prefix link/messageport
 npm ci --prefix link/messageport/test/electron
 npm run test:electron --prefix link/messageport
 ```
+
+## Android WebView
+
+The [Android adapter](android/README.md) gives one port to the approved HTTPS document and connects the other to Kotlin's `RutisApp`. Enable `servicesOnly` on both endpoints. Run `make integration-messageport-android` with a connected Android device to test the shared page, native push, backpressure and navigation.

@@ -54,3 +54,7 @@ npm ci --prefix link/messageport
 npm ci --prefix link/messageport/test/electron
 npm run test:electron --prefix link/messageport
 ```
+
+## Android WebView
+
+[Android 适配器](android/README.zh-CN.md) 把一个端口交给已准入的 HTTPS 文档，将另一端接入 Kotlin 的 `RutisApp`。两端都启用 `servicesOnly`。连接 Android 设备后运行 `make integration-messageport-android`，验证共用页面、原生主动推送、背压和导航。

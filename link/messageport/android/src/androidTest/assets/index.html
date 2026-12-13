@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<script type="module">
+  import { mount } from '/peer.mjs'
+
+  function receive(event) {
+    if (event.source !== null || event.data !== 'rutis-port/1' || event.ports.length !== 1) return
+    window.removeEventListener('message', receive)
+    const port = event.ports[0]
+    if (location.hash === '#slow') {
+      port.onmessage = ({ data }) => { window.received = data.byteLength }
+      return
+    }
+    if (location.hash === '#invalid') {
+      port.onmessage = () => {
+        port.postMessage('rutis-port/1:ack')
+        port.postMessage('rutis-port/1:ack')
+      }
+      return
+    }
+    const { endpoint, link } = mount('page', port, { servicesOnly: true })
+    window.addEventListener('pagehide', () => void link.close(), { once: true })
+    endpoint.provide('updates', {
+      publish(value) {
+        window.latest = value
+        return 'delivered'
+      },
+    })
+  }
+  window.addEventListener('message', receive)
+  window.ready = true
+</script>
