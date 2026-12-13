@@ -7,7 +7,7 @@ declare module 'rutis-session-v5' {
   export const ENDPOINT_ID: RegExp
   export class Session {
     constructor(options: {
-      endpoint: { local: string }
+      endpoint: { local: string; declare?: string[] }
       maxTransfer: number
       dispatch(target: string, method: string, args: unknown[]): unknown
       pump(): never

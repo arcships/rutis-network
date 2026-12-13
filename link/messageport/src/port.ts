@@ -8,6 +8,18 @@ export interface PortSessions {
   }>
 }
 
+// Structural subset of Electron.MessagePortMain. Browser consumers do not
+// need Electron (or Node's EventEmitter types) installed.
+interface MessagePortMain {
+  on(event: 'message', listener: (event: { data: unknown }) => void): void
+  on(event: 'close', listener: () => void): void
+  off(event: 'message', listener: (event: { data: unknown }) => void): void
+  off(event: 'close', listener: () => void): void
+  start(): void
+  postMessage(value: ArrayBuffer | string): void
+  close(): void
+}
+
 const limit = 16 << 20
 const ack = 'rutis-port/1:ack'
 const end = 'rutis-port/1:close'
@@ -24,7 +36,7 @@ function isMessageBuffer(value: unknown): value is ArrayBuffer {
 }
 
 // The host transfers a fresh port to each admitted document or worker.
-export function attachMessagePort(port: MessagePort, sessions: PortSessions) {
+export function attachMessagePort(port: MessagePort | MessagePortMain, sessions: PortSessions) {
   const canceled = Promise.withResolvers<never>()
   let closed = false
   let receiving = false
@@ -37,9 +49,14 @@ export function attachMessagePort(port: MessagePort, sessions: PortSessions) {
     if (closed) return
     closed = true
     notifySession = notifyNear
-    port.removeEventListener('message', onMessage)
-    port.removeEventListener('messageerror', onError)
-    port.removeEventListener('close', onClose)
+    if ('removeEventListener' in port) {
+      port.removeEventListener('message', onMessage)
+      port.removeEventListener('messageerror', onError)
+      port.removeEventListener('close', onClose)
+    } else {
+      port.off('message', onMessage)
+      port.off('close', onClose)
+    }
     if (notifyPeer) {
       try {
         port.postMessage(end)
@@ -62,7 +79,7 @@ export function attachMessagePort(port: MessagePort, sessions: PortSessions) {
   function onClose() {
     finish(false, true)
   }
-  async function onMessage(event: MessageEvent) {
+  async function onMessage(event: { data: unknown }) {
     if (closed) return
     const value: unknown = event.data
     if (value === end) return onClose()
@@ -97,8 +114,14 @@ export function attachMessagePort(port: MessagePort, sessions: PortSessions) {
         const receipt = Promise.withResolvers<void>()
         pending = receipt
         try {
-          const buffer = Uint8Array.from(data).buffer
-          port.postMessage(buffer, [buffer])
+          // Electron's main process cannot deserialize a transferred ArrayBuffer.
+          // Structured clone snapshots the bytes without detaching the sender.
+          const { buffer } = data
+          port.postMessage(
+            isMessageBuffer(buffer) && buffer.byteLength === data.byteLength
+              ? buffer
+              : Uint8Array.from(data).buffer,
+          )
         } catch {
           onError()
         }
@@ -114,9 +137,14 @@ export function attachMessagePort(port: MessagePort, sessions: PortSessions) {
   // The opening task retains ownership of any late near.end above.
   const ready = Promise.race([opening, canceled.promise])
   ready.catch(onError)
-  port.addEventListener('message', onMessage)
-  port.addEventListener('messageerror', onError)
-  port.addEventListener('close', onClose)
+  if ('addEventListener' in port) {
+    port.addEventListener('message', onMessage)
+    port.addEventListener('messageerror', onError)
+    port.addEventListener('close', onClose)
+  } else {
+    port.on('message', onMessage)
+    port.on('close', onClose)
+  }
   port.start()
 
   return {

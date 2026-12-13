@@ -10,6 +10,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "prepack": "npm run build 1>&2 && node -e \"require('node:fs').copyFileSync('../../LICENSE', 'dist/LICENSE')\"",
+    "test:electron": "node --test test/electron/hosts.mjs",
     "test:unit": "npm run build && node --test test/*.test.mjs"
   },
   "devDependencies": { "playwright": "1.62.1", "typescript": "6.0.3" }

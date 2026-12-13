@@ -33,3 +33,5 @@ export async function connect(port) {
 调用 `withdraw()` 撤下服务，导航或销毁时调用 `close()` 结束会话。已捕获的调用入口仍绑定在原连接上。端点出站队列最多容纳 1,024 帧和 32 MiB，超限会结束连接。
 
 在本目录运行 `npm run test:unit`，验证打包后端点的回调、服务重名和原版协议 5 对端互通。[MessagePort 集成测试](../messageport/test/browser.mjs) 在 Chromium 中验证安装后的两个包。
+
+对接 [Android WebView 适配器](../messageport/android/README.zh-CN.md) 等应用对端时，使用 `createPageEndpoint('dashboard', { servicesOnly: true })`，并在 Kotlin 应用中启用 `servicesOnly`。这会在 Hello 中声明 `app-services`。现有调用默认关闭该选项，WebRTC 也沿用原有行为。

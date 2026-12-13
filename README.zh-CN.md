@@ -27,6 +27,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | 两台设备需要在直连或中继上端到端加密 | 每台设备配置一行 Go 插件。[RCP 设备连接](link/rcp/README.zh-CN.md) |
 | 节点已经在同一个 Tailscale 网络里 | 按标签自动发现一组节点，或按名称连接指定节点。[Tailscale](docs/design/04-link-tailscale.md) |
 | 已有 SSH 入口，或两端都能登录同一台 VPS | 沿用 SSH 入口，或通过 VPS 反向接入。[SSH](docs/design/03-link-ssh.md) |
+| 宿主可向已准入的文档或 Worker 交付端口 | 通过 [MessagePort](link/messageport/README.zh-CN.md) 在 Worker、iframe、Electron 渲染进程和 Android WebView 中共用页面端点。 |
 | 一部分程序运行在浏览器里 | 让网页与原生宿主或另一个网页双向调用服务。[WebRTC](docs/design/08-link-webrtc.md) |
 | 两个宿主都只能出站，可以访问云中继 | 两端主动连接同一区域的 gRPC 中继。[部署和故障切换](docs/guide/grpc-cloud.md) |
 | Go 云服务已经提供 gRPC 接口 | 将插件嵌入云服务，复用已有的监听端口。[gRPC](docs/design/07-link-grpc.md) |
@@ -56,6 +57,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | 原生 QUIC | v0.1.0 候选版 | 0.23.0 | 独立 quic-go 对端与 rutis-host 互换角色。归档安装验收覆盖 macOS arm64、Linux arm64 和模拟的 Linux amd64。[验收方法](link/quic/README.zh-CN.md) |
 | WebRTC | v0.2.1 | 0.23.0 | Linux 上的 Go/Pion、Chromium 和 Firefox 浏览器端点。[集成测试](link/webrtc/web) |
 | SSH、Tailscale、Cloudflared、libp2p | v0.2.1、v0.3.0、v0.2.1、v0.2.1 | 0.23.0 | Go 适配器，各角色及外部服务的验证范围见[逐项验收记录](https://github.com/arcships/rutis-network/issues/47#issuecomment-7301167221)。 |
+| MessagePort | v0.1.0 候选版 | JS 0.23.0、Kotlin 0.25.2 | Chromium Worker 和 iframe、Electron 45.7、Android 16 模拟器上的 WebView 134。[宿主验收](link/messageport/README.zh-CN.md) |
 | mDNS、peer group | 均为 v0.1.2 | 0.23.0 | macOS 上的三个原生宿主，通过 mDNS 和 TCP/mTLS 组网。[环形组网测试](group/peer/test/ring.test.mjs) |
 | 共享生命周期库 | v0.2.0 | 0.23.0 | Go 库，由模块测试和使用它的适配器覆盖。[生命周期测试](link/lifecycle) |
 

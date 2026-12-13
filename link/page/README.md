@@ -33,3 +33,5 @@ Use one endpoint per live session. The host controls which peer receives the por
 Call `withdraw()` to remove the service and `close()` to end the session on navigation or disposal. A captured call remains bound to its old connection. The endpoint queues up to 1,024 outbound frames and 32 MiB. Overflow ends the connection.
 
 Run `npm run test:unit` here to test the bundled endpoint, including callbacks, collisions and a stock protocol-5 peer. The [MessagePort integration test](../messageport/test/browser.mjs) exercises both installed packages in Chromium.
+
+For an application peer such as the [Android WebView adapter](../messageport/android/README.md), use `createPageEndpoint('dashboard', { servicesOnly: true })` and enable `servicesOnly` in the Kotlin app. This advertises `app-services` in Hello. The default remains off for existing peers, including WebRTC.

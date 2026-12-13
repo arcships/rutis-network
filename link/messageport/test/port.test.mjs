@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { attachMessagePort } from '../dist/port.js'
 
@@ -170,3 +171,30 @@ test(
     }
   },
 )
+
+test('main-process port closes during an unacknowledged send and releases its listeners', async () => {
+  const frames = []
+  let closes = 0
+  const port = Object.assign(new EventEmitter(), {
+    start() {},
+    postMessage(value) {
+      frames.push(structuredClone(value))
+    },
+    close() {
+      closes++
+    },
+  })
+  const a = peer(port)
+  await a.link.ready
+  const source = Uint8Array.of(1, 2)
+  const pending = assert.rejects(a.far.send(source), /port closed/)
+  source[0] = 9
+  assert.deepEqual([...new Uint8Array(frames[0])], [1, 2])
+  port.emit('close')
+  await pending
+  await a.link.close()
+  assert.equal(port.listenerCount('message'), 0)
+  assert.equal(port.listenerCount('close'), 0)
+  assert.equal(closes, 1)
+  assert.equal(a.ends, 1)
+})

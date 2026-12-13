@@ -27,6 +27,7 @@ The operator maintains one admission rule. The application decides which service
 | Two devices need end-to-end encryption over a direct connection or a relay | Configure one Go RCP row per device. [RCP device link](link/rcp/README.md) |
 | Nodes already share a tailnet | Discover workers by tag or connect to one node by name. [Tailscale](docs/design/04-link-tailscale.en.md) |
 | You have SSH access, or both ends can log in to the same VPS | Use the existing SSH endpoint or set up a reverse connection through the VPS. [SSH](docs/design/03-link-ssh.en.md) |
+| A host can hand an approved document or Worker a port | Use [MessagePort](link/messageport/README.md) with a shared page endpoint in a Worker, iframe, Electron renderer or Android WebView. |
 | Part of the application runs in a browser | Make calls in both directions between a page and a native host or another page. [WebRTC](docs/design/08-link-webrtc.en.md) |
 | Two hosts can only dial out and have access to a cloud relay | Pair the hosts through a regional gRPC relay. [Deployment and failover](docs/guide/grpc-cloud.en.md) |
 | A Go cloud service already exposes a gRPC endpoint | Embed the plugin in the service and reuse its listener. [gRPC](docs/design/07-link-grpc.en.md) |
@@ -56,6 +57,7 @@ The modules release independently. These builds use session protocol 5 and plugi
 | Native QUIC | v0.1.0 candidate | 0.23.0 | Standalone quic-go peer and rutis-host in both roles. Installed archives exercised on macOS arm64 and Linux arm64 and amd64 (emulated). [Acceptance tests](link/quic/README.md) |
 | WebRTC | v0.2.1 | 0.23.0 | Go/Pion and browser endpoints on Linux, Chromium and Firefox. [Integration suite](link/webrtc/web) |
 | SSH, Tailscale, Cloudflared, libp2p | v0.2.1, v0.3.0, v0.2.1, v0.2.1 | 0.23.0 | Go adapters. See individual lifecycle results for the tested roles and external services. [Acceptance record](https://github.com/arcships/rutis-network/issues/47#issuecomment-7301167221) |
+| MessagePort | v0.1.0 candidate | JS 0.23.0, Kotlin 0.25.2 | Chromium Worker and iframe, Electron 45.7 and Android 16 emulator with WebView 134. [Host tests](link/messageport/README.md) |
 | mDNS, peer group | v0.1.2 each | 0.23.0 | Three native hosts on macOS using mDNS and TCP/mTLS. [Ring test](group/peer/test/ring.test.mjs) |
 | Shared lifecycle library | v0.2.0 | 0.23.0 | Go library tested in its module and by the adapters. [Lifecycle tests](link/lifecycle) |
 
