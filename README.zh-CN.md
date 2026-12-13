@@ -25,6 +25,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | --- | --- |
 | 两个宿主通过 WSS 入口互连 | 安装独立 Go 拨号插件和监听插件。[WebSocket](link/websocket/README.zh-CN.md) |
 | 两台设备需要在直连或中继上端到端加密 | 每台设备配置一行 Go 插件。[RCP 设备连接](link/rcp/README.zh-CN.md) |
+| 同一设备上的两个 Android 应用使用相同签名 | 通过 [Android Binder](link/binder/README.zh-CN.md) 绑定服务，双向调用。 |
 | 节点已经在同一个 Tailscale 网络里 | 按标签自动发现一组节点，或按名称连接指定节点。[Tailscale](docs/design/04-link-tailscale.md) |
 | 已有 SSH 入口，或两端都能登录同一台 VPS | 沿用 SSH 入口，或通过 VPS 反向接入。[SSH](docs/design/03-link-ssh.md) |
 | 宿主可向已准入的文档或 Worker 交付端口 | 通过 [MessagePort](link/messageport/README.zh-CN.md) 在 Worker、iframe、Electron 渲染进程和 Android WebView 中共用页面端点。 |

@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="arcships.binder.test.BIND" android:protectionLevel="signature" />
+    <uses-permission android:name="arcships.binder.test.BIND" />
+</manifest>

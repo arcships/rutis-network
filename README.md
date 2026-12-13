@@ -25,6 +25,7 @@ The operator maintains one admission rule. The application decides which service
 | --- | --- |
 | Two hosts connect over a WSS endpoint | Install the standalone Go dial and listen plugins. [WebSocket](link/websocket/README.md) |
 | Two devices need end-to-end encryption over a direct connection or a relay | Configure one Go RCP row per device. [RCP device link](link/rcp/README.md) |
+| Two Android apps on the same device share a signing key | Bind to a service over [Android Binder](link/binder/README.md) for calls in both directions. |
 | Nodes already share a tailnet | Discover workers by tag or connect to one node by name. [Tailscale](docs/design/04-link-tailscale.en.md) |
 | You have SSH access, or both ends can log in to the same VPS | Use the existing SSH endpoint or set up a reverse connection through the VPS. [SSH](docs/design/03-link-ssh.en.md) |
 | A host can hand an approved document or Worker a port | Use [MessagePort](link/messageport/README.md) with a shared page endpoint in a Worker, iframe, Electron renderer or Android WebView. |

@@ -35,6 +35,12 @@ Go 嵌入方的 `Provider` 可通过 `Credentials.WSSRoots` 为每次出站 WSS 
 
 用 `go:link-quic-listen` 和 `go:link-quic-dial` 在 UDP 地址上建立 QUIC v1 双向流。两端都验证证书链，拨号端另行验证主机名。可指定 `ca`、`cert`、`key` 文件，或通过隔离的 `credentialService.acquire(role)` 提供 PEM 字节。通过准入后，每条流使用 TCP 分帧桥打开独立会话。连接行负责断线重拨，证书仅用于连接准入。[双端配置、控制和真实宿主测试](../../link/quic/README.zh-CN.md)
 
+## Android Binder
+
+同一签名的两个应用可以从源码构建 [Binder 库和示例](../../link/binder/README.zh-CN.md)。服务应用用自己声明的签名权限保护导出服务，从 `onBind` 返回 `BinderEndpoint.binder`。给每个准入的客户端单独创建启用 `servicesOnly` 的 `RutisApp`，在连接关闭时停止。
+
+客户端声明权限和目标包可见性，向 `BinderLink` 传入显式 `ComponentName`。Kotlin SDK 将大载荷拆成不超过 32 KiB 的帧。重连后使用新提供的服务句柄，退出时停止应用运行时并关闭连接以解除绑定。
+
 ## Go WebSocket
 
 WSS 可配置 `credentialService`。拨号端每次调用 `acquire(address)`，监听端预留名额并检查 Upgrade 后调用 `redeem(path, token)`。签发方在此方法内完成单次兑换，返回公开的 `grant` 和可选在线期限 `onlineUntil`。文件 bearer 的授权名为 `bearer`，匿名 WS 用连接句柄关闭。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)

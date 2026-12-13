@@ -35,6 +35,12 @@ Download the archive for your platform and `SHA256SUMS` from [QUIC v0.1.0](https
 
 Use `go:link-quic-listen` and `go:link-quic-dial` to establish a bidirectional QUIC v1 stream at a UDP address. Both endpoints verify the certificate chain, and the dialer checks the server name. Provide `ca`, `cert` and `key` files or inject PEM bytes through an isolated `credentialService.acquire(role)`. Each admitted stream opens its own session through the TCP frame bridge. The adapter handles reconnection and uses certificates only for admission. [Configuration, controls and real host tests](../../link/quic/README.md)
 
+## Android Binder
+
+For two apps signed with the same key, build the [Binder library and examples](../../link/binder/README.md) from source. Protect the exported service with its own signature permission. Return `BinderEndpoint.binder` from `onBind`. Give each admitted peer a separate services-only `RutisApp` and stop it when the peer closes.
+
+The client declares the permission and package visibility and passes an explicit `ComponentName` to `BinderLink`. The Kotlin SDK chunks large calls across 32 KiB frames. After a disconnect, use the newly provided service handle. Stop the app and close the link to unbind.
+
 ## Go WebSocket
 
 Configure `credentialService` for WSS. The dialer calls `acquire(address)` per attempt. The listener reserves capacity and validates the Upgrade before `redeem(path, token)`. The issuer atomically redeems any single-use proof in this call and returns a public `grant` and optional `onlineUntil`. File-backed bearer uses the row-local grant `bearer`. Close anonymous WS by connection handle. [Local controls and cursors](../../link/lifecycle/README.md)
