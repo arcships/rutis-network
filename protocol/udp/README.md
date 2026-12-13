@@ -4,6 +4,10 @@
 
 Use `go:protocol-udp` with instruments that send unicast or multicast datagrams. Each row owns one socket and provides a service to trusted plugins on the same host. Devices need no rutis software. Consumers own decoding, device identity, sequence numbers and application acknowledgments.
 
+## Install a release
+
+Download the archive for your system and CPU and `SHA256SUMS` from [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/protocol/udp/v0.1.0). Verify the SHA-256 digest and extract `plugins/go/` into the host project. Linux and macOS have amd64 and arm64 builds. Windows has an amd64 build. Alternatively, run `go install github.com/arcships/rutis-network/protocol/udp/cmd/protocol-udp@v0.1.0` and copy the executable into `plugins/go/`. Skip the build commands below if already installed.
+
 ## Configuration
 
 Build at the repository root, save the configuration as `rutis.json` and run `rutis-host run rutis.json`. The example uses rutis 0.23.0. Select `lo` on Linux or `lo0` on macOS for loopback. Use the instrument network's interface name for deployment.
@@ -56,3 +60,5 @@ make go-check GO_MODULES=protocol/udp
 npm ci --prefix link/tcp/node
 sh scripts/in-go-module.sh protocol/udp node --test --test-reporter=../../scripts/integration-reporter.mjs test/hosts.test.mjs
 ```
+
+With the test dependencies above installed on Linux or macOS, run `scripts/test-protocol-archive.sh protocol/udp --candidate` at the repository root to build and test a native archive. Replace `--candidate` with `/path/to/assets v0.1.0` to verify the downloaded archive against the checksum file and run the host with the extracted executable.

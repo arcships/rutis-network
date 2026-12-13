@@ -4,6 +4,10 @@
 
 `go:protocol-mqtt` is an MQTT 5 client for an existing broker. Each row owns one Client ID, ordinary subscriptions and a bounded inbox for local application plugins. This version supports TCP, TLS, QoS 0/1, retained messages and request correlation. Shared subscriptions, QoS 2, WebSocket and local persistence are outside its scope.
 
+## Install a release
+
+Download the archive for your system and CPU and `SHA256SUMS` from [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/protocol/mqtt/v0.1.0). Verify the SHA-256 digest and extract `plugins/go/` into the host project. Linux and macOS have amd64 and arm64 builds. Windows has an amd64 build. Alternatively, run `go install github.com/arcships/rutis-network/protocol/mqtt/cmd/protocol-mqtt@v0.1.0` and copy the executable into `plugins/go/`. Skip the build commands below if already installed.
+
 ## Configuration
 
 Build from the repository root. Replace the broker address, account and file path, save the configuration as `rutis.json` and run `rutis-host run rutis.json` with host version 0.23.0.
@@ -69,5 +73,7 @@ make go-check GO_MODULES=protocol/mqtt
 npm ci --prefix link/tcp/node
 sh scripts/in-go-module.sh protocol/mqtt node --test --test-reporter=../../scripts/integration-reporter.mjs test/hosts.test.mjs
 ```
+
+With the test dependencies above installed on Linux or macOS, run `scripts/test-protocol-archive.sh protocol/mqtt --candidate` at the repository root to build and test a native archive. Replace `--candidate` with `/path/to/assets v0.1.0` to verify the downloaded archive against the checksum file and run the host with the extracted executable.
 
 [MQTT 5 standard](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) · [Integration design](../../docs/research/communication-protocols.en.md)

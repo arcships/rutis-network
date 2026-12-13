@@ -2,18 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer, createConnection } from 'node:net'
 import { join } from 'node:path'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
-import { tmpdir } from 'node:os'
-import { exec, row, setup, startHost } from '../../../link/tcp/node/test/fixtures/hosts.mjs'
+import { exec, row, startHost } from '../../../link/tcp/node/test/fixtures/hosts.mjs'
 import { manager } from '../../../link/tcp/node/test/fixtures/manager.mjs'
-
-async function fixture(t) {
-  const pluginDir = await mkdtemp(join(tmpdir(), 'device-'))
-  t.after(() => rm(pluginDir, { recursive: true, force: true }))
-  return setup(t, { pluginDir })
-}
+import { protocolHost } from '../../test/fixture.mjs'
 
 // Pin both the broker and the external device client. All ports are temporary.
 const image = 'eclipse-mosquitto@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4'
@@ -103,10 +97,7 @@ async function gate(t, port) {
 test('MQTT 5 fanout, retained replay, QoS 1 retry and session recovery', { timeout: 90000 }, async (t) => {
   const device = await broker(t)
   const bridge = await gate(t, device.port)
-  const env = await fixture(t)
-  await exec('go', ['build', '-o', join(env.goDir, 'protocol-mqtt'), './cmd/protocol-mqtt'], {
-    cwd: new URL('../', import.meta.url),
-  })
+  const env = await protocolHost(t, 'mqtt')
   const passwordFile = join(env.dir, 'password')
   await writeFile(passwordFile, 'test-only', { mode: 0o600 })
   function client(id, port, clearOnUnload) {
