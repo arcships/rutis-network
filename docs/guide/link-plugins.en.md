@@ -43,13 +43,13 @@ Use `go:link-quic-listen` and `go:link-quic-dial` to establish a bidirectional Q
 
 Download the AAR, source archive and `SHA256SUMS` from [Android Binder v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/binder/v0.1.0). Run `shasum -a 256 -c SHA256SUMS`. Place `rutis-binder-android-v0.1.0.aar` in the `libs` directory of each app signed with the same key. Follow the [setup guide](../../link/binder/README.md) to add the Kotlin SDK, coroutines and KSP dependencies. Extract `link-binder-v0.1.0-android.tar.gz` for the examples and instrumentation tests.
 
-## Rust E2B sandbox
-
-`rutis-link-e2b` launches a newline-framed stdio rutis endpoint inside an E2B-compatible sandbox, manages sandbox creation, periodic timeout renewal and cleanup over the E2B control API, and bridges `envd` ConnectRPC `process.Process/Start` + `SendInput` into a bounded `rutis_bridge::Channel` and `Session` (`rutis 0.25`). All endpoints and API keys are supplied by the caller. [Configuration, renewal and tests](../../link/e2b/README.md)
-
 Protect the exported service with its own signature permission. Return `BinderEndpoint.binder` from `onBind`. Give each admitted peer a separate services-only `RutisApp` and stop it when the peer closes.
 
 The client declares the permission and package visibility and passes an explicit `ComponentName` to `BinderLink`. The Kotlin SDK chunks large calls across 32 KiB frames. After a disconnect, use the newly provided service handle. Stop the app and close the link to unbind.
+
+## Rust E2B sandbox
+
+`rutis-link-e2b` launches a newline-framed stdio rutis endpoint inside an E2B-compatible sandbox, manages sandbox creation, periodic timeout renewal and cleanup over the E2B control API, and bridges `envd` ConnectRPC `process.Process/Start` + `SendInput` into a bounded `rutis_bridge::Channel` and `Session` (`rutis 0.25`). All endpoints and API keys are supplied by the caller. [Configuration, renewal and tests](../../link/e2b/README.md)
 
 ## Go WebSocket
 

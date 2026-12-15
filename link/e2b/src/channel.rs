@@ -409,13 +409,13 @@ async fn pump_inbound(
                 return true;
             }
             Ok(None) => {
-                let ending = if !pending.is_empty() {
-                    Ending::Failed("stream ended inside a message".into())
+                let reason = if !pending.is_empty() {
+                    "stream ended inside a message"
                 } else {
-                    Ending::Finished
+                    "process stream ended without an end event"
                 };
-                shared.close_both(ending);
-                return true;
+                shared.close_both(Ending::Failed(reason.into()));
+                return false;
             }
             Err(error) => {
                 shared.close_both(Ending::Failed(format!("process stream failed: {error}")));

@@ -87,13 +87,54 @@ impl E2bConnection {
                     .connect_sandbox(sandbox_id, config.sandbox.timeout)
                     .await?
             }
-            None => client.create_sandbox(&config.sandbox).await?,
+            None => {
+                client
+                    .create_sandbox_with_cleanup(
+                        &config.sandbox,
+                        config.kill_on_close,
+                        SANDBOX_KILL_TIMEOUT,
+                    )
+                    .await?
+            }
         };
+
+        let renew_cancel = CancellationToken::new();
+        let renew_tasks = TaskTracker::new();
+        if let Some(interval) = config.sandbox.renew_interval {
+            let renew_client = client.clone();
+            let sandbox_id = sandbox.sandbox_id.clone();
+            let renew_timeout = config.sandbox.renew_timeout;
+            let cancel = renew_cancel.clone();
+            renew_tasks.spawn_on(
+                async move {
+                    let Some(first_tick) = tokio::time::Instant::now().checked_add(interval) else {
+                        return;
+                    };
+                    let mut ticker = tokio::time::interval_at(first_tick, interval);
+                    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    loop {
+                        tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => break,
+                            _ = ticker.tick() => {
+                                if let Err(error) = renew_client.set_timeout(&sandbox_id, renew_timeout).await {
+                                    tracing::warn!(sandbox_id = %sandbox_id, %error, "failed to renew e2b sandbox timeout");
+                                }
+                            }
+                        }
+                    }
+                },
+                &runtime,
+            );
+        }
+        renew_tasks.close();
 
         let setup = prepare_and_start(&client, &sandbox, &config).await;
         let stream = match setup {
             Ok(stream) => stream,
             Err(error) => {
+                renew_cancel.cancel();
+                renew_tasks.wait().await;
                 if created_by_us && config.kill_on_close {
                     let _ = tokio::time::timeout(
                         SANDBOX_KILL_TIMEOUT,
@@ -113,37 +154,6 @@ impl E2bConnection {
             config.stderr_sink.clone(),
             &runtime,
         );
-
-        let renew_cancel = CancellationToken::new();
-        let renew_tasks = TaskTracker::new();
-        if let Some(interval) = config.sandbox.renew_interval {
-            let renew_client = client.clone();
-            let sandbox_id = sandbox.sandbox_id.clone();
-            let renew_timeout = config.sandbox.renew_timeout;
-            let cancel = renew_cancel.clone();
-            renew_tasks.spawn_on(
-                async move {
-                    let mut ticker = tokio::time::interval_at(
-                        tokio::time::Instant::now() + interval,
-                        interval,
-                    );
-                    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                    loop {
-                        tokio::select! {
-                            biased;
-                            _ = cancel.cancelled() => break,
-                            _ = ticker.tick() => {
-                                if let Err(error) = renew_client.set_timeout(&sandbox_id, renew_timeout).await {
-                                    tracing::warn!(sandbox_id = %sandbox_id, %error, "failed to renew e2b sandbox timeout");
-                                }
-                            }
-                        }
-                    }
-                },
-                &runtime,
-            );
-        }
-        renew_tasks.close();
 
         let guard = E2bSandboxGuard {
             client,
@@ -319,7 +329,7 @@ impl DynPlugin for E2bLinkPlugin {
             let guard = connection.guard;
             let options = SessionOptions {
                 outbound_limit: self.config.limits.outbound_limit,
-                ..SessionOptions::default()
+                ..SessionOptions::from_environment()
             };
             let session = ctx.plugin(Session::new(connection.channel).options(options));
 

@@ -24,6 +24,7 @@ const CONNECT_HEADER_LEN: usize = 5;
 const CONNECT_FLAG_MESSAGE: u8 = 0x00;
 const CONNECT_FLAG_END_STREAM: u8 = 0x02;
 const DEFAULT_MAX_CONNECT_FRAME: usize = 32 * 1024 * 1024;
+const KILL_PROCESS_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct E2bClient {
@@ -180,6 +181,16 @@ impl E2bClient {
     }
 
     pub async fn create_sandbox(&self, spec: &E2bSandboxSpec) -> Result<SandboxInstance, E2bError> {
+        self.create_sandbox_with_cleanup(spec, false, Duration::ZERO)
+            .await
+    }
+
+    pub(crate) async fn create_sandbox_with_cleanup(
+        &self,
+        spec: &E2bSandboxSpec,
+        kill_on_error: bool,
+        kill_timeout: Duration,
+    ) -> Result<SandboxInstance, E2bError> {
         spec.validate()?;
         let url = join_path(&self.endpoints.api_url, "sandboxes");
         let body = CreateSandboxRequest {
@@ -205,7 +216,17 @@ impl E2bClient {
         let created: SandboxInfoResponse = response.json().await.map_err(|error| {
             E2bError::Protocol(format!("invalid create sandbox response: {error}"))
         })?;
-        self.build_instance(created)
+        let sandbox_id = created.sandbox_id.clone();
+        match self.build_instance(created) {
+            Ok(instance) => Ok(instance),
+            Err(error) => {
+                if kill_on_error {
+                    let _ =
+                        tokio::time::timeout(kill_timeout, self.kill_sandbox(&sandbox_id)).await;
+                }
+                Err(error)
+            }
+        }
     }
 
     pub async fn connect_sandbox(
@@ -384,22 +405,30 @@ impl E2bClient {
         .map_err(|error| E2bError::Protocol(format!("failed to encode StartRequest: {error}")))?;
         let framed = encode_connect_frame(CONNECT_FLAG_MESSAGE, &payload)?;
 
-        let response = tokio::time::timeout(
-            start_timeout,
-            self.http.post(url).headers(headers).body(framed).send(),
-        )
+        let deadline = tokio::time::Instant::now()
+            .checked_add(start_timeout)
+            .ok_or_else(|| {
+                E2bError::InvalidConfig("start_timeout exceeds representable time".into())
+            })?;
+        let http = &self.http;
+        let (first_frame, reader) = tokio::time::timeout_at(deadline, async move {
+            let response = http
+                .post(url)
+                .headers(headers)
+                .body(framed)
+                .send()
+                .await
+                .map_err(map_reqwest_error)?;
+            let response = check_envd_response(response, "process.Process/Start").await?;
+            let mut reader = ConnectFrameReader::new(
+                response.bytes_stream(),
+                max_frame_bytes.max(DEFAULT_MAX_CONNECT_FRAME),
+            );
+            let first_frame = reader.next_frame().await?;
+            Ok::<_, E2bError>((first_frame, reader))
+        })
         .await
-        .map_err(|_| E2bError::Timeout("timed out starting remote sandbox process".into()))?
-        .map_err(map_reqwest_error)?;
-
-        let response = check_envd_response(response, "process.Process/Start").await?;
-        let mut reader = ConnectFrameReader::new(
-            response.bytes_stream(),
-            max_frame_bytes.max(DEFAULT_MAX_CONNECT_FRAME),
-        );
-        let first_frame = tokio::time::timeout(start_timeout, reader.next_frame())
-            .await
-            .map_err(|_| E2bError::Timeout("timed out waiting for process start event".into()))??;
+        .map_err(|_| E2bError::Timeout("timed out starting remote sandbox process".into()))??;
         let Some(frame) = first_frame else {
             return Err(E2bError::Protocol(
                 "process stream ended before start event".into(),
@@ -455,16 +484,26 @@ impl E2bClient {
         let pid = stream.pid();
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = tokio::time::Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| {
+                E2bError::InvalidConfig("command timeout exceeds representable time".into())
+            })?;
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                let _ = self.kill_process(sandbox, pid).await;
+            let event = if remaining.is_zero() {
+                None
+            } else {
+                match tokio::time::timeout(remaining, stream.next_event()).await {
+                    Ok(result) => Some(result?),
+                    Err(_) => None,
+                }
+            };
+            let Some(event) = event else {
+                let _ = tokio::time::timeout(KILL_PROCESS_TIMEOUT, self.kill_process(sandbox, pid))
+                    .await;
                 return Err(E2bError::Timeout("remote command timed out".into()));
-            }
-            let event = tokio::time::timeout(remaining, stream.next_event())
-                .await
-                .map_err(|_| E2bError::Timeout("remote command timed out".into()))??;
+            };
             match event {
                 Some(ProcessEvent::Stdout(chunk)) => stdout.extend_from_slice(&chunk),
                 Some(ProcessEvent::Stderr(chunk)) => stderr.extend_from_slice(&chunk),

@@ -140,6 +140,11 @@ impl E2bSandboxSpec {
                     "renew_interval must be at least 1 second".into(),
                 ));
             }
+            if interval >= self.timeout {
+                return Err(E2bError::InvalidConfig(
+                    "renew_interval must be less than sandbox timeout".into(),
+                ));
+            }
             if self.renew_timeout <= interval {
                 return Err(E2bError::InvalidConfig(
                     "renew_timeout must be greater than renew_interval".into(),

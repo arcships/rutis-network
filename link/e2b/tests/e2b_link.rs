@@ -62,6 +62,9 @@ enum MockMode {
     StderrAndEcho,
     TruncatedStdout,
     OversizedStdout(usize),
+    HangingErrorBody,
+    SilentProcess,
+    SuddenEndStream,
 }
 
 struct MockProcess {
@@ -371,6 +374,13 @@ async fn handle_process_start(
             .into_response();
     }
 
+    if matches!(state.mode, MockMode::HangingErrorBody) {
+        let (_tx, rx) = mpsc::unbounded_channel::<Result<Bytes, std::io::Error>>();
+        let stream = futures_util::stream::pending::<Result<Bytes, std::io::Error>>();
+        let _ = rx;
+        return (StatusCode::BAD_GATEWAY, Body::from_stream(stream)).into_response();
+    }
+
     if state.fail_start.load(Ordering::SeqCst) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -544,6 +554,11 @@ async fn handle_process_start(
                     .unwrap(),
                 )));
             });
+        }
+        MockMode::HangingErrorBody => {}
+        MockMode::SilentProcess => {}
+        MockMode::SuddenEndStream => {
+            let _ = stdout_tx.send(Ok(connect_frame(0x02, b"{}")));
         }
     }
 
@@ -870,6 +885,131 @@ async fn auth_rejection_and_start_failure_cleanup_do_not_leak_secrets_or_sandbox
         1,
         "sandbox must be killed if process start fails"
     );
+}
+
+#[tokio::test]
+async fn create_without_envd_domain_kills_created_sandbox_and_preserves_error() {
+    let (api_url, _sandbox_url, state) = start_mock_server(MockMode::Echo, false).await;
+    let endpoints = E2bEndpoints::new(api_url).unwrap();
+    let config = E2bLinkConfig::new(
+        endpoints,
+        TEST_API_KEY,
+        E2bProcessSpec::new("cat", Vec::<String>::new()),
+    );
+    let err = E2bConnection::open(config).await.err().unwrap();
+    assert!(matches!(err, E2bError::InvalidConfig(_)));
+    assert_eq!(state.created.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        state.killed.load(Ordering::SeqCst),
+        1,
+        "created sandbox must be deleted when envd URL resolution fails"
+    );
+}
+
+#[tokio::test]
+async fn start_timeout_covers_hanging_error_body_and_cleans_up_sandbox() {
+    let (api_url, sandbox_url, state) = start_mock_server(MockMode::HangingErrorBody, false).await;
+    let endpoints = E2bEndpoints::new(api_url)
+        .unwrap()
+        .with_sandbox_url(sandbox_url)
+        .unwrap();
+    let mut config = E2bLinkConfig::new(
+        endpoints,
+        TEST_API_KEY,
+        E2bProcessSpec::new("cat", Vec::<String>::new()),
+    );
+    config.limits.start_timeout = Duration::from_millis(120);
+    config.limits.request_timeout = Duration::from_millis(500);
+
+    let started = tokio::time::Instant::now();
+    let err = E2bConnection::open(config).await.err().unwrap();
+    assert!(matches!(err, E2bError::Timeout(_)));
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "start_timeout must bound hanging error response bodies"
+    );
+    assert_eq!(state.created.load(Ordering::SeqCst), 1);
+    assert_eq!(state.killed.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn run_command_timeout_kills_silent_remote_process() {
+    let (api_url, sandbox_url, state) = start_mock_server(MockMode::SilentProcess, false).await;
+    let endpoints = E2bEndpoints::new(api_url)
+        .unwrap()
+        .with_sandbox_url(sandbox_url)
+        .unwrap();
+    let client = E2bClient::new(endpoints, TEST_API_KEY, Duration::from_secs(5)).unwrap();
+    let sandbox = client
+        .create_sandbox(&E2bSandboxSpec::default())
+        .await
+        .unwrap();
+
+    let err = client
+        .run_command(
+            &sandbox,
+            &E2bProcessSpec::new("sleep", ["60"]),
+            Duration::from_millis(150),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(err, E2bError::Timeout(_)));
+    let signals = state.signals.lock().unwrap().clone();
+    assert_eq!(signals.len(), 1);
+    assert_eq!(signals[0].1, "SIGNAL_SIGKILL");
+}
+
+#[tokio::test]
+async fn stream_end_without_process_end_event_fails_channel_and_cleans_up_process() {
+    let (api_url, sandbox_url, state) = start_mock_server(MockMode::SuddenEndStream, false).await;
+    let endpoints = E2bEndpoints::new(api_url)
+        .unwrap()
+        .with_sandbox_url(sandbox_url)
+        .unwrap();
+    let mut config = E2bLinkConfig::new(
+        endpoints,
+        TEST_API_KEY,
+        E2bProcessSpec::new("cat", Vec::<String>::new()),
+    );
+    config.kill_on_close = false;
+
+    let conn = E2bConnection::open(config).await.unwrap();
+    let mut recv = conn.channel.receiver;
+    let res = tokio::task::spawn_blocking(move || recv.recv())
+        .await
+        .unwrap();
+    assert!(
+        matches!(res, Err(ChannelError::Closed { ref reason }) if reason.contains("without an end event")),
+        "missing ProcessEvent::End must surface as abnormal closure, got {res:?}"
+    );
+    conn.guard.close_and_cleanup().await;
+    assert_eq!(state.closed_stdin.lock().unwrap().len(), 1);
+    assert_eq!(state.signals.lock().unwrap().len(), 1);
+    assert_eq!(state.killed.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn renew_interval_must_be_less_than_initial_sandbox_timeout() {
+    let spec = E2bSandboxSpec {
+        timeout: Duration::from_secs(1),
+        renew_interval: Some(Duration::from_secs(2)),
+        renew_timeout: Duration::from_secs(5),
+        ..E2bSandboxSpec::default()
+    };
+    let err = spec.validate().unwrap_err();
+    assert!(matches!(err, E2bError::InvalidConfig(msg) if msg.contains("less than")));
+
+    let equal_spec = E2bSandboxSpec {
+        timeout: Duration::from_secs(2),
+        renew_interval: Some(Duration::from_secs(2)),
+        renew_timeout: Duration::from_secs(5),
+        ..E2bSandboxSpec::default()
+    };
+    assert!(matches!(
+        equal_spec.validate().unwrap_err(),
+        E2bError::InvalidConfig(_)
+    ));
 }
 
 #[tokio::test]
