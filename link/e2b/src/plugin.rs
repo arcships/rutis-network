@@ -164,15 +164,18 @@ async fn prepare_and_start(
     config: &E2bLinkConfig,
 ) -> Result<crate::client::ProcessStream, E2bError> {
     let mut executable_paths = Vec::new();
+    let chunk_limit = config.limits.upload_chunk_bytes.max(1);
     for upload in &config.uploads {
-        client
-            .upload_file(
-                sandbox,
-                &upload.remote_path,
-                &upload.bytes,
-                config.process.user.as_deref(),
-            )
-            .await?;
+        upload_payload(
+            client,
+            sandbox,
+            &upload.remote_path,
+            &upload.bytes,
+            chunk_limit,
+            config.process.user.as_deref(),
+            config.limits.request_timeout,
+        )
+        .await?;
         if upload.executable {
             executable_paths.push(upload.remote_path.clone());
         }
@@ -211,6 +214,48 @@ async fn prepare_and_start(
             max_frame_bytes,
         )
         .await
+}
+
+async fn upload_payload(
+    client: &E2bClient,
+    sandbox: &SandboxInstance,
+    remote_path: &str,
+    bytes: &[u8],
+    chunk_limit: usize,
+    user: Option<&str>,
+    timeout: Duration,
+) -> Result<(), E2bError> {
+    if bytes.len() <= chunk_limit {
+        return client.upload_file(sandbox, remote_path, bytes, user).await;
+    }
+    let mut parts = Vec::new();
+    for (idx, chunk) in bytes.chunks(chunk_limit).enumerate() {
+        let part_path = format!("{remote_path}.rutis-part-{idx:06}");
+        client.upload_file(sandbox, &part_path, chunk, user).await?;
+        parts.push(part_path);
+    }
+    let mut args = vec![
+        "-c".to_owned(),
+        "out=$1; shift; cat -- \"$@\" > \"$out\" && rm -f -- \"$@\"".to_owned(),
+        "sh".to_owned(),
+        remote_path.to_owned(),
+    ];
+    args.extend(parts);
+    let mut spec = E2bProcessSpec::new("/bin/sh", args);
+    spec.user = user.map(ToOwned::to_owned);
+    let output = client.run_command(sandbox, &spec, timeout).await?;
+    if output.exit_code != 0 {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(E2bError::ProcessExited {
+            exit_code: output.exit_code,
+            status: output.status,
+            error: Some(format!(
+                "failed to assemble uploaded file: {}",
+                stderr.trim()
+            )),
+        });
+    }
+    Ok(())
 }
 
 #[derive(Clone)]

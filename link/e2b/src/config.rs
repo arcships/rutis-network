@@ -17,6 +17,7 @@ pub const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(60);
 pub const DEFAULT_KEEPALIVE_INTERVAL_SECS: u64 = 50;
 pub const DEFAULT_CHANNEL_BUFFER: usize = 64;
 pub const DEFAULT_STDIN_CHUNK_BYTES: usize = 256 * 1024;
+pub const DEFAULT_UPLOAD_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 pub const DEFAULT_OUTBOUND_LIMIT: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -234,6 +235,7 @@ pub struct E2bLinkLimits {
     pub max_message: usize,
     pub channel_buffer: usize,
     pub stdin_chunk_bytes: usize,
+    pub upload_chunk_bytes: usize,
     pub outbound_limit: Option<usize>,
     pub request_timeout: Duration,
     pub start_timeout: Duration,
@@ -246,6 +248,7 @@ impl Default for E2bLinkLimits {
             max_message: MAX_MESSAGE,
             channel_buffer: DEFAULT_CHANNEL_BUFFER,
             stdin_chunk_bytes: DEFAULT_STDIN_CHUNK_BYTES,
+            upload_chunk_bytes: DEFAULT_UPLOAD_CHUNK_BYTES,
             outbound_limit: Some(DEFAULT_OUTBOUND_LIMIT),
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             start_timeout: DEFAULT_START_TIMEOUT,
@@ -269,6 +272,11 @@ impl E2bLinkLimits {
         if self.stdin_chunk_bytes == 0 {
             return Err(E2bError::InvalidConfig(
                 "stdin_chunk_bytes must be greater than zero".into(),
+            ));
+        }
+        if self.upload_chunk_bytes == 0 {
+            return Err(E2bError::InvalidConfig(
+                "upload_chunk_bytes must be greater than zero".into(),
             ));
         }
         if self.request_timeout.is_zero() {

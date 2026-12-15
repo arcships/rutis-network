@@ -333,8 +333,20 @@ async fn handle_process_start(
         .unwrap_or_default();
 
     let pid = state.next_pid.fetch_add(1, Ordering::SeqCst) as u32;
-    if cmd == "chmod" {
-        state.chmod_calls.lock().unwrap().push(args);
+    if cmd == "chmod" || cmd == "/bin/sh" {
+        if cmd == "chmod" {
+            state.chmod_calls.lock().unwrap().push(args);
+        } else if args.len() >= 5 {
+            let out_path = args[3].clone();
+            let mut combined = Vec::new();
+            let mut uploads = state.uploads.lock().unwrap();
+            for part in &args[4..] {
+                if let Some(chunk) = uploads.remove(part) {
+                    combined.extend_from_slice(&chunk);
+                }
+            }
+            uploads.insert(out_path, combined);
+        }
         let frames = vec![
             connect_frame(
                 0x00,
@@ -634,9 +646,11 @@ async fn e2b_link_plugin_mounts_rutis_session_renews_and_kills_on_unload() {
         TEST_API_KEY,
         E2bProcessSpec::new("/tmp/remote-endpoint", ["--stdio"]),
     );
-    config
-        .uploads
-        .push(E2bFileUpload::new("/tmp/remote-endpoint", b"#!/bin/sh\n".to_vec()).executable(true));
+    config.uploads.push(
+        E2bFileUpload::new("/tmp/remote-endpoint", b"#!/bin/sh\necho ok\n".to_vec())
+            .executable(true),
+    );
+    config.limits.upload_chunk_bytes = 6;
     config.sandbox = E2bSandboxSpec {
         timeout: Duration::from_secs(60),
         renew_interval: Some(Duration::from_secs(1)),
@@ -653,11 +667,15 @@ async fn e2b_link_plugin_mounts_rutis_session_renews_and_kills_on_unload() {
 
     assert_eq!(handle.sandbox_id().await.as_deref(), Some("sbx-1"));
     assert!(handle.pid().await.is_some());
-    assert!(state
-        .uploads
-        .lock()
-        .unwrap()
-        .contains_key("/tmp/remote-endpoint"));
+    assert_eq!(
+        state
+            .uploads
+            .lock()
+            .unwrap()
+            .get("/tmp/remote-endpoint")
+            .map(Vec::as_slice),
+        Some(b"#!/bin/sh\necho ok\n".as_slice())
+    );
     assert_eq!(state.chmod_calls.lock().unwrap().len(), 1);
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
