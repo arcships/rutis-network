@@ -1,0 +1,25 @@
+[package]
+name = "rutis-link-e2b"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/arcships/rutis-network"
+description = "Rutis link plugin for E2B-compatible sandboxes over envd stdio streams"
+
+[dependencies]
+base64 = "0.22"
+bytes = "1"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+rutis = "0.25.0"
+rutis-bridge = "0.25.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+url = "2"
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }

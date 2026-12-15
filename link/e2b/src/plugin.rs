@@ -1,0 +1,334 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use rutis::host::{BoxFuture, DynPlugin, Effect, ErrorKind, FiberState, FiberView};
+use rutis::Ctx;
+use rutis_bridge::session::SessionOptions;
+use rutis_bridge::{Channel, Close, Session};
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+
+use crate::channel::{channel_from_process, E2bChannelHandle};
+use crate::client::{E2bClient, SandboxInstance};
+use crate::config::{E2bLinkConfig, E2bProcessSpec};
+use crate::E2bError;
+
+const SANDBOX_KILL_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub struct E2bConnection {
+    pub channel: Channel,
+    pub guard: E2bSandboxGuard,
+}
+
+#[derive(Clone)]
+pub struct E2bSandboxGuard {
+    client: E2bClient,
+    sandbox: SandboxInstance,
+    channel: E2bChannelHandle,
+    kill_on_close: bool,
+    renew_cancel: CancellationToken,
+    renew_tasks: TaskTracker,
+    cleaned_up: Arc<AtomicBool>,
+}
+
+impl E2bSandboxGuard {
+    pub fn sandbox_id(&self) -> &str {
+        &self.sandbox.sandbox_id
+    }
+
+    pub fn sandbox(&self) -> &SandboxInstance {
+        &self.sandbox
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.channel.pid()
+    }
+
+    pub async fn set_timeout(&self, timeout: Duration) -> Result<(), E2bError> {
+        self.client
+            .set_timeout(&self.sandbox.sandbox_id, timeout)
+            .await
+    }
+
+    pub async fn close_and_cleanup(&self) {
+        if self.cleaned_up.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.renew_cancel.cancel();
+        self.renew_tasks.close();
+        self.channel.close(Close::Done);
+        self.channel.wait_closed().await;
+        self.renew_tasks.wait().await;
+        if self.kill_on_close {
+            let _ = tokio::time::timeout(
+                SANDBOX_KILL_TIMEOUT,
+                self.client.kill_sandbox(&self.sandbox.sandbox_id),
+            )
+            .await;
+        }
+    }
+}
+
+impl E2bConnection {
+    pub async fn open(config: E2bLinkConfig) -> Result<Self, E2bError> {
+        config.validate()?;
+        let runtime = tokio::runtime::Handle::current();
+        let client = E2bClient::new(
+            config.endpoints.clone(),
+            config.api_key.clone(),
+            config.limits.request_timeout,
+        )?;
+        let created_by_us = config.existing_sandbox_id.is_none();
+        let sandbox = match &config.existing_sandbox_id {
+            Some(sandbox_id) => {
+                client
+                    .connect_sandbox(sandbox_id, config.sandbox.timeout)
+                    .await?
+            }
+            None => client.create_sandbox(&config.sandbox).await?,
+        };
+
+        let setup = prepare_and_start(&client, &sandbox, &config).await;
+        let stream = match setup {
+            Ok(stream) => stream,
+            Err(error) => {
+                if created_by_us && config.kill_on_close {
+                    let _ = tokio::time::timeout(
+                        SANDBOX_KILL_TIMEOUT,
+                        client.kill_sandbox(&sandbox.sandbox_id),
+                    )
+                    .await;
+                }
+                return Err(error);
+            }
+        };
+
+        let (channel, channel_handle) = channel_from_process(
+            client.clone(),
+            sandbox.clone(),
+            stream,
+            config.limits.clone(),
+            config.stderr_sink.clone(),
+            &runtime,
+        );
+
+        let renew_cancel = CancellationToken::new();
+        let renew_tasks = TaskTracker::new();
+        if let Some(interval) = config.sandbox.renew_interval {
+            let renew_client = client.clone();
+            let sandbox_id = sandbox.sandbox_id.clone();
+            let renew_timeout = config.sandbox.renew_timeout;
+            let cancel = renew_cancel.clone();
+            renew_tasks.spawn_on(
+                async move {
+                    let mut ticker = tokio::time::interval_at(
+                        tokio::time::Instant::now() + interval,
+                        interval,
+                    );
+                    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    loop {
+                        tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => break,
+                            _ = ticker.tick() => {
+                                if let Err(error) = renew_client.set_timeout(&sandbox_id, renew_timeout).await {
+                                    tracing::warn!(sandbox_id = %sandbox_id, %error, "failed to renew e2b sandbox timeout");
+                                }
+                            }
+                        }
+                    }
+                },
+                &runtime,
+            );
+        }
+        renew_tasks.close();
+
+        let guard = E2bSandboxGuard {
+            client,
+            sandbox,
+            channel: channel_handle,
+            kill_on_close: config.kill_on_close,
+            renew_cancel,
+            renew_tasks,
+            cleaned_up: Arc::new(AtomicBool::new(false)),
+        };
+        Ok(Self { channel, guard })
+    }
+}
+
+async fn prepare_and_start(
+    client: &E2bClient,
+    sandbox: &SandboxInstance,
+    config: &E2bLinkConfig,
+) -> Result<crate::client::ProcessStream, E2bError> {
+    let mut executable_paths = Vec::new();
+    for upload in &config.uploads {
+        client
+            .upload_file(
+                sandbox,
+                &upload.remote_path,
+                &upload.bytes,
+                config.process.user.as_deref(),
+            )
+            .await?;
+        if upload.executable {
+            executable_paths.push(upload.remote_path.clone());
+        }
+    }
+    if !executable_paths.is_empty() {
+        let mut args = Vec::with_capacity(executable_paths.len() + 2);
+        args.push("+x".to_owned());
+        args.push("--".to_owned());
+        args.extend(executable_paths);
+        let mut chmod_spec = E2bProcessSpec::new("chmod", args);
+        chmod_spec.user = config.process.user.clone();
+        let output = client
+            .run_command(sandbox, &chmod_spec, config.limits.request_timeout)
+            .await?;
+        if output.exit_code != 0 {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(E2bError::ProcessExited {
+                exit_code: output.exit_code,
+                status: output.status,
+                error: Some(format!("chmod +x failed: {}", stderr.trim())),
+            });
+        }
+    }
+    let max_frame_bytes = config
+        .limits
+        .max_message
+        .saturating_mul(2)
+        .saturating_add(64 * 1024);
+    client
+        .start_process(
+            sandbox,
+            &config.process,
+            true,
+            config.limits.keepalive_interval_secs,
+            config.limits.start_timeout,
+            max_frame_bytes,
+        )
+        .await
+}
+
+#[derive(Clone)]
+pub struct E2bLinkHandle {
+    state: Arc<Mutex<Option<E2bSandboxGuard>>>,
+}
+
+impl E2bLinkHandle {
+    pub async fn sandbox_id(&self) -> Option<String> {
+        self.state
+            .lock()
+            .await
+            .as_ref()
+            .map(|guard| guard.sandbox_id().to_owned())
+    }
+
+    pub async fn pid(&self) -> Option<u32> {
+        self.state.lock().await.as_ref().map(E2bSandboxGuard::pid)
+    }
+
+    pub async fn set_timeout(&self, timeout: Duration) -> Result<(), E2bError> {
+        let guard = self
+            .state
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| E2bError::Transport("e2b link is not active".into()))?;
+        guard.set_timeout(timeout).await
+    }
+}
+
+pub struct E2bLinkPlugin {
+    config: E2bLinkConfig,
+    state: Arc<Mutex<Option<E2bSandboxGuard>>>,
+}
+
+impl E2bLinkPlugin {
+    pub fn new(config: E2bLinkConfig) -> Result<(Self, E2bLinkHandle), E2bError> {
+        config.validate()?;
+        let state = Arc::new(Mutex::new(None));
+        Ok((
+            Self {
+                config,
+                state: state.clone(),
+            },
+            E2bLinkHandle { state },
+        ))
+    }
+}
+
+impl DynPlugin for E2bLinkPlugin {
+    fn name(&self) -> &str {
+        "E2bLink"
+    }
+
+    fn apply<'a>(&'a self, ctx: &'a Ctx) -> BoxFuture<'a, rutis::Result<Effect>> {
+        Box::pin(async move {
+            let connection = E2bConnection::open(self.config.clone())
+                .await
+                .map_err(|error| rutis::Error::from(ErrorKind::PluginFailed(Box::new(error))))?;
+            let guard = connection.guard;
+            let options = SessionOptions {
+                outbound_limit: self.config.limits.outbound_limit,
+                ..SessionOptions::default()
+            };
+            let session = ctx.plugin(Session::new(connection.channel).options(options));
+
+            if let Err(error) = wait_session_active(&session).await {
+                let _ = session.dispose().await;
+                guard.close_and_cleanup().await;
+                return Err(error);
+            }
+
+            *self.state.lock().await = Some(guard.clone());
+            let state = self.state.clone();
+            let cleanup_guard = guard.clone();
+            if let Err(error) = ctx.effect(move || async move {
+                *state.lock().await = None;
+                cleanup_guard.close_and_cleanup().await;
+                Ok(())
+            }) {
+                *self.state.lock().await = None;
+                let _ = session.dispose().await;
+                guard.close_and_cleanup().await;
+                return Err(error);
+            }
+            Ok(Effect::Done)
+        })
+    }
+}
+
+async fn wait_session_active(view: &FiberView) -> rutis::Result<()> {
+    let mut states = view.watch();
+    loop {
+        let snapshot = states.borrow_and_update().clone();
+        match snapshot.state {
+            FiberState::Active => return Ok(()),
+            FiberState::Failed => {
+                let message = snapshot
+                    .error
+                    .map(|error| error.to_string())
+                    .unwrap_or_else(|| "session failed".to_owned());
+                return Err(rutis::Error::from(ErrorKind::PluginFailed(Box::new(
+                    std::io::Error::other(message),
+                ))));
+            }
+            FiberState::Disposed => {
+                return Err(rutis::Error::from(ErrorKind::PluginFailed(Box::new(
+                    std::io::Error::other("session disposed"),
+                ))));
+            }
+            _ => {
+                if states.changed().await.is_err() {
+                    return Err(rutis::Error::from(ErrorKind::PluginFailed(Box::new(
+                        std::io::Error::other("session watch closed"),
+                    ))));
+                }
+            }
+        }
+    }
+}
