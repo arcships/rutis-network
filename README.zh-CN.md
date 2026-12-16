@@ -24,6 +24,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | 你的环境 | 可以怎样接入 |
 | --- | --- |
 | 两个宿主通过 WSS 入口互连 | 安装独立 Go 拨号插件和监听插件。[WebSocket](link/websocket/README.zh-CN.md) |
+| Rust 宿主无需暴露入站端口接入 E2B 沙箱 | 使用 `rutis-link-e2b` 通过 `envd` ConnectRPC 桥接远端端点 stdio 流。[E2B](link/e2b/README.zh-CN.md) |
 | 两台设备需要在直连或中继上端到端加密 | 每台设备配置一行 Go 插件。[RCP 设备连接](link/rcp/README.zh-CN.md) |
 | 同一设备上的两个 Android 应用使用相同签名 | 通过 [Android Binder](link/binder/README.zh-CN.md) 绑定服务，双向调用。 |
 | 节点已经在同一个 Tailscale 网络里 | 按标签自动发现一组节点，或按名称连接指定节点。[Tailscale](docs/design/04-link-tailscale.md) |
@@ -64,6 +65,7 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 | MessagePort | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/messageport/v0.1.0) | JS 0.23.0、Kotlin 0.25.2 | 正式 npm 包和 Android AAR 在 Chromium Worker 与 iframe、Electron 45.7.0、Android 16 模拟器的 WebView 134 上完成互通验收。[验收记录](https://github.com/arcships/rutis-network/issues/106) |
 | WebKit | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/webkit/v0.1.0) | JS 0.23.0、Swift 0.25.2 | 正式 npm 包和 SwiftPM 源码包在 macOS 及 iOS 26.5 模拟器的 WKWebView 上通过验收。[验收记录](https://github.com/arcships/rutis-network/issues/107) |
 | Android Binder | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/binder/v0.1.0) | Kotlin 0.25.2 | 两个独立应用使用正式 AAR，在 Android 16 模拟器上验证双向调用、权限拒绝及进程死亡后重连。[验收记录](https://github.com/arcships/rutis-network/issues/108) |
+| E2B | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/e2b/v0.1.0) | Rust 0.25.0+ | Rust `rutis-link-e2b` crate，通过本地 mock E2B/envd 集成测试（双向 RPC、分块上传、超时续期、取消与清理）。[PR #134](https://github.com/arcships/rutis-network/pull/134) |
 | UDP、MQTT 5 | [UDP v0.1.0](https://github.com/arcships/rutis-network/releases/tag/protocol/udp/v0.1.0) · [MQTT v0.1.0](https://github.com/arcships/rutis-network/releases/tag/protocol/mqtt/v0.1.0) | 0.23.0 | 发布前使用 Linux amd64 归档运行 [UDP 单播与组播](protocol/udp/README.zh-CN.md)和 [Mosquitto 消息收发与恢复](protocol/mqtt/README.zh-CN.md)测试。 |
 | mDNS、peer group | 均为 v0.1.2 | 0.23.0 | macOS 上的三个原生宿主，通过 mDNS 和 TCP/mTLS 组网。[环形组网测试](group/peer/test/ring.test.mjs) |
 | 共享生命周期库 | v0.2.0 | 0.23.0 | Go 库，由模块测试和使用它的适配器覆盖。[生命周期测试](link/lifecycle) |

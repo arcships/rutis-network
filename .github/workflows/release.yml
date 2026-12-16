@@ -15,6 +15,7 @@ on:
       - 'link/webkit/v*'
       - 'link/binder/v*'
       - 'link/websocket/v*'
+      - 'link/e2b/v*'
       - 'link/rcp/v*'
       - 'discovery/mdns/v*'
       - 'group/peer/v*'
@@ -38,6 +39,8 @@ jobs:
     if: "!github.event.deleted"
     runs-on: ${{ startsWith(github.ref_name, 'link/webkit/') && 'macos-26' || 'ubuntu-24.04' }}
     timeout-minutes: 90
+    outputs:
+      kind: ${{ steps.packager.outputs.kind }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -50,6 +53,7 @@ jobs:
           case "${GITHUB_REF_NAME%/*}" in
             link/webkit|link/binder) echo 'kind=mobile' >> "$GITHUB_OUTPUT" ;;
             link/messageport) echo 'kind=messageport' >> "$GITHUB_OUTPUT" ;;
+            link/e2b) echo 'kind=rust' >> "$GITHUB_OUTPUT" ;;
             *) echo 'kind=go' >> "$GITHUB_OUTPUT" ;;
           esac
       - uses: ./.github/actions/package-mobile-link
@@ -124,6 +128,31 @@ jobs:
       - name: Cross-compile and archive the plugin
         if: steps.packager.outputs.kind == 'go'
         run: scripts/package-plugin.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/assets"
+      - name: Verify and package the Rust crate at the tag version
+        if: steps.packager.outputs.kind == 'rust'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          module=${GITHUB_REF_NAME%/*}
+          version=${GITHUB_REF_NAME##*/}
+          [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "Invalid Rust plugin tag: $GITHUB_REF_NAME" >&2
+            exit 1
+          }
+          crate_version=${version#v}
+          crate_name=$(cargo metadata --no-deps --format-version 1 --manifest-path "$module/Cargo.toml" | jq -er '.packages[0].name')
+          manifest_version=$(cargo metadata --no-deps --format-version 1 --manifest-path "$module/Cargo.toml" | jq -er '.packages[0].version')
+          [[ "$manifest_version" == "$crate_version" ]] || {
+            echo "Tag version $crate_version does not match Cargo.toml version $manifest_version" >&2
+            exit 1
+          }
+          make rust-check RUST_CRATES="$module"
+          cargo package --locked --manifest-path "$module/Cargo.toml" --registry crates-io
+          assets="$RUNNER_TEMP/assets"
+          mkdir -p "$assets"
+          cp "$CARGO_TARGET_DIR/package/$crate_name-$crate_version.crate" "$assets/"
+          cd "$assets"
+          sha256sum "$crate_name-$crate_version.crate" > SHA256SUMS
       - name: Verify and stage the browser tarball
         if: startsWith(github.ref_name, 'link/webrtc/')
         working-directory: link/webrtc/web
@@ -158,8 +187,44 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  publish-crates:
     needs: package
+    if: needs.package.outputs.kind == 'rust'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Publish the Rust crate to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_TOKEN }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          module=${GITHUB_REF_NAME%/*}
+          version=${GITHUB_REF_NAME##*/}
+          crate_version=${version#v}
+          crate_name=$(cargo metadata --no-deps --format-version 1 --manifest-path "$module/Cargo.toml" | jq -er '.packages[0].name')
+          manifest_version=$(cargo metadata --no-deps --format-version 1 --manifest-path "$module/Cargo.toml" | jq -er '.packages[0].version')
+          [[ "$manifest_version" == "$crate_version" ]] || {
+            echo "Tag version $crate_version does not match Cargo.toml version $manifest_version" >&2
+            exit 1
+          }
+          if curl -sf -A "rutis-network release (github.com/$GITHUB_REPOSITORY)" "https://crates.io/api/v1/crates/$crate_name/$crate_version" >/dev/null; then
+            echo "$crate_name $crate_version is already published on crates.io"
+          else
+            test -n "$CARGO_REGISTRY_TOKEN" || {
+              echo "Missing CARGO_TOKEN in the release environment" >&2
+              exit 1
+            }
+            cargo publish --locked --manifest-path "$module/Cargo.toml" --registry crates-io
+          fi
+
+  publish:
+    needs: [package, publish-crates]
+    if: always() && needs.package.result == 'success' && (needs.publish-crates.result == 'success' || needs.publish-crates.result == 'skipped')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -183,6 +248,9 @@ jobs:
             link/binder)
               files=("rutis-binder-android-$version.aar" "link-binder-$version-android.tar.gz")
               ;;
+            link/e2b)
+              files=("rutis-link-e2b-${version#v}.crate")
+              ;;
             protocol/udp|protocol/mqtt)
               prefix="protocol-${module#protocol/}-$version"
               files=("$prefix"-{linux,darwin}-{amd64,arm64}.tar.gz "$prefix-windows-amd64.zip")
@@ -193,7 +261,7 @@ jobs:
               if [[ $module == link/webrtc ]]; then files+=(*.tgz); fi
               ;;
           esac
-          if [[ $module == link/webkit || $module == link/binder || $module == protocol/* ]]; then
+          if [[ $module == link/webkit || $module == link/binder || $module == link/e2b || $module == protocol/* ]]; then
             # Verify the exact expected filenames and contents before publishing.
             LC_ALL=C sort SHA256SUMS > "$RUNNER_TEMP/expected"
             sha256sum "${files[@]}" | LC_ALL=C sort | diff - "$RUNNER_TEMP/expected"
@@ -217,6 +285,8 @@ jobs:
               notes="Verify SHA256SUMS, extract link-webkit-$version-swift.tar.gz and add link-webkit-$version/link/webkit as a local Swift package. Install both .tgz files with npm install. See [WKWebView setup](https://github.com/$GH_REPO/blob/$GITHUB_SHA/link/webkit/README.md)."
             elif [[ $module == link/binder ]]; then
               notes="Verify SHA256SUMS and add rutis-binder-android-$version.aar to both apps. Extract link-binder-$version-android.tar.gz for the Gradle projects and instrumentation tests. See [SDK dependencies and permissions](https://github.com/$GH_REPO/blob/$GITHUB_SHA/link/binder/README.md)."
+            elif [[ $module == link/e2b ]]; then
+              notes="Published as \`rutis-link-e2b = \"${version#v}\"\` on [crates.io](https://crates.io/crates/rutis-link-e2b/${version#v}). Verify SHA256SUMS for the attached crate archive. See [README](https://github.com/$GH_REPO/blob/$GITHUB_SHA/link/e2b/README.md) and [中文说明](https://github.com/$GH_REPO/blob/$GITHUB_SHA/link/e2b/README.zh-CN.md)."
             elif [[ $module == link/messageport ]]; then
               notes="Verify SHA256SUMS and install both .tgz files with npm install. The optional Android AAR targets rutis 0.25.2. See the [WebView setup](https://github.com/$GH_REPO/blob/$GITHUB_SHA/link/messageport/android/README.md)."
             elif [[ $module == protocol/* ]]; then
