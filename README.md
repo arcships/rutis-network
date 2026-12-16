@@ -24,6 +24,7 @@ The operator maintains one admission rule. The application decides which service
 | Your environment | How to connect |
 | --- | --- |
 | Two hosts connect over a WSS endpoint | Install the standalone Go dial and listen plugins. [WebSocket](link/websocket/README.md) |
+| A Rust host connects into an E2B sandbox without inbound ports | Bridge the remote endpoint stdio stream over `envd` ConnectRPC with `rutis-link-e2b`. [E2B](link/e2b/README.md) |
 | Two devices need end-to-end encryption over a direct connection or a relay | Configure one Go RCP row per device. [RCP device link](link/rcp/README.md) |
 | Two Android apps on the same device share a signing key | Bind to a service over [Android Binder](link/binder/README.md) for calls in both directions. |
 | Nodes already share a tailnet | Discover workers by tag or connect to one node by name. [Tailscale](docs/design/04-link-tailscale.en.md) |
@@ -64,6 +65,7 @@ The modules release independently. These builds use session protocol 5 and plugi
 | MessagePort | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/messageport/v0.1.0) | JS 0.23.0, Kotlin 0.25.2 | Installed npm packages in a Chromium Worker and iframe and in Electron 45.7.0. The Android AAR and page packages passed on an Android 16 emulator with WebView 134. [Results](https://github.com/arcships/rutis-network/issues/106) |
 | WebKit | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/webkit/v0.1.0) | JS 0.23.0, Swift 0.25.2 | Installed npm packages and SwiftPM sources in WKWebView on macOS and the iOS 26.5 simulator. [Results](https://github.com/arcships/rutis-network/issues/107) |
 | Android Binder | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/binder/v0.1.0) | Kotlin 0.25.2 | Two separately installed apps used the release AAR on an Android 16 emulator. Verified duplex calls, permission denial and recovery after process death. [Results](https://github.com/arcships/rutis-network/issues/108) |
+| E2B | [v0.1.0](https://github.com/arcships/rutis-network/releases/tag/link/e2b/v0.1.0) | Rust 0.25.0+ | Rust `rutis-link-e2b` crate verified with local mock E2B/envd integration tests (duplex RPC, chunked uploads, timeout renewal, cancellation, cleanup). [PR #134](https://github.com/arcships/rutis-network/pull/134) |
 | UDP, MQTT 5 | [UDP v0.1.0](https://github.com/arcships/rutis-network/releases/tag/protocol/udp/v0.1.0) · [MQTT v0.1.0](https://github.com/arcships/rutis-network/releases/tag/protocol/mqtt/v0.1.0) | 0.23.0 | Before publication the Linux amd64 archives run [UDP unicast and multicast](protocol/udp/README.md) and [Mosquitto messaging and recovery](protocol/mqtt/README.md) tests. |
 | mDNS, peer group | v0.1.2 each | 0.23.0 | Three native hosts on macOS using mDNS and TCP/mTLS. [Ring test](group/peer/test/ring.test.mjs) |
 | Shared lifecycle library | v0.2.0 | 0.23.0 | Go library tested in its module and by the adapters. [Lifecycle tests](link/lifecycle) |
