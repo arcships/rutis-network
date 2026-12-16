@@ -336,18 +336,30 @@ async fn handle_process_start(
         .unwrap_or_default();
 
     let pid = state.next_pid.fetch_add(1, Ordering::SeqCst) as u32;
-    if cmd == "chmod" || cmd == "/bin/sh" {
+    if cmd == "chmod" || cmd == "mkdir" || cmd == "rm" || cmd == "/bin/sh" {
         if cmd == "chmod" {
             state.chmod_calls.lock().unwrap().push(args);
-        } else if args.len() >= 5 {
+        } else if cmd == "rm" {
+            if let Some(stage) = args.last() {
+                let prefix = format!("{stage}/");
+                state
+                    .uploads
+                    .lock()
+                    .unwrap()
+                    .retain(|path, _| !path.starts_with(&prefix) && path != stage);
+            }
+        } else if cmd == "/bin/sh" && args.len() >= 6 {
             let out_path = args[3].clone();
+            let stage_dir = args[4].clone();
             let mut combined = Vec::new();
             let mut uploads = state.uploads.lock().unwrap();
-            for part in &args[4..] {
-                if let Some(chunk) = uploads.remove(part) {
-                    combined.extend_from_slice(&chunk);
+            for part in &args[5..] {
+                if let Some(chunk) = uploads.get(part) {
+                    combined.extend_from_slice(chunk);
                 }
             }
+            let prefix = format!("{stage_dir}/");
+            uploads.retain(|path, _| !path.starts_with(&prefix) && path != &stage_dir);
             uploads.insert(out_path, combined);
         }
         let frames = vec![
@@ -1010,6 +1022,106 @@ fn renew_interval_must_be_less_than_initial_sandbox_timeout() {
         equal_spec.validate().unwrap_err(),
         E2bError::InvalidConfig(_)
     ));
+}
+
+#[tokio::test]
+async fn chunked_upload_isolates_stage_dirs_across_concurrent_uploads_and_preserves_existing_files()
+{
+    let (api_url, sandbox_url, state) = start_mock_server(MockMode::Echo, false).await;
+    let endpoints = E2bEndpoints::new(api_url)
+        .unwrap()
+        .with_sandbox_url(sandbox_url)
+        .unwrap();
+
+    state.uploads.lock().unwrap().insert(
+        "/tmp/endpoint.rutis-part-000000".into(),
+        b"keep-me".to_vec(),
+    );
+
+    let payload_a = b"AAAAAAAAAAAA111111111111".to_vec();
+    let payload_b = b"BBBBBBBBBBBB222222222222".to_vec();
+
+    let mut cfg_a = E2bLinkConfig::new(
+        endpoints.clone(),
+        TEST_API_KEY,
+        E2bProcessSpec::new("cat", Vec::<String>::new()),
+    );
+    cfg_a
+        .uploads
+        .push(E2bFileUpload::new("/tmp/endpoint", payload_a.clone()));
+    cfg_a.limits.upload_chunk_bytes = 5;
+
+    let mut cfg_b = E2bLinkConfig::new(
+        endpoints,
+        TEST_API_KEY,
+        E2bProcessSpec::new("cat", Vec::<String>::new()),
+    );
+    cfg_b
+        .uploads
+        .push(E2bFileUpload::new("/tmp/endpoint", payload_b.clone()));
+    cfg_b.limits.upload_chunk_bytes = 5;
+
+    let (conn_a, conn_b) = tokio::join!(E2bConnection::open(cfg_a), E2bConnection::open(cfg_b));
+    let conn_a = conn_a.unwrap();
+    let conn_b = conn_b.unwrap();
+
+    {
+        let uploads = state.uploads.lock().unwrap();
+        assert_eq!(
+            uploads
+                .get("/tmp/endpoint.rutis-part-000000")
+                .map(Vec::as_slice),
+            Some(b"keep-me".as_slice()),
+            "pre-existing sibling file must not be overwritten or deleted"
+        );
+        let assembled = uploads.get("/tmp/endpoint").expect("assembled file exists");
+        assert!(
+            assembled == &payload_a || assembled == &payload_b,
+            "concurrent chunked uploads must not mix chunks, got {:?}",
+            String::from_utf8_lossy(assembled)
+        );
+        assert!(
+            !uploads.keys().any(|path| path.contains(".rutis-upload-")),
+            "staging directories must be cleaned up"
+        );
+    }
+
+    conn_a.guard.close_and_cleanup().await;
+    conn_b.guard.close_and_cleanup().await;
+}
+
+#[tokio::test]
+async fn dropping_open_future_before_start_stops_background_renewal_task() {
+    let (api_url, sandbox_url, state) = start_mock_server(MockMode::HangingErrorBody, false).await;
+    let endpoints = E2bEndpoints::new(api_url)
+        .unwrap()
+        .with_sandbox_url(sandbox_url)
+        .unwrap();
+    let mut config = E2bLinkConfig::new(
+        endpoints,
+        TEST_API_KEY,
+        E2bProcessSpec::new("cat", Vec::<String>::new()),
+    );
+    config.sandbox = E2bSandboxSpec {
+        timeout: Duration::from_secs(60),
+        renew_interval: Some(Duration::from_secs(1)),
+        renew_timeout: Duration::from_secs(120),
+        ..E2bSandboxSpec::default()
+    };
+    config.limits.start_timeout = Duration::from_secs(10);
+
+    let timed_out =
+        tokio::time::timeout(Duration::from_millis(250), E2bConnection::open(config)).await;
+    assert!(
+        timed_out.is_err(),
+        "outer timeout should drop open() future"
+    );
+
+    tokio::time::sleep(Duration::from_millis(1400)).await;
+    assert!(
+        state.renewals.lock().unwrap().is_empty(),
+        "dropping open() before completion must cancel background renewal"
+    );
 }
 
 #[tokio::test]

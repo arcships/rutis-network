@@ -1,6 +1,6 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rutis::host::{BoxFuture, DynPlugin, Effect, ErrorKind, FiberState, FiberView};
 use rutis::Ctx;
@@ -16,6 +16,8 @@ use crate::config::{E2bLinkConfig, E2bProcessSpec};
 use crate::E2bError;
 
 const SANDBOX_KILL_TIMEOUT: Duration = Duration::from_secs(15);
+const STAGE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+static UPLOAD_STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub struct E2bConnection {
     pub channel: Channel,
@@ -99,6 +101,7 @@ impl E2bConnection {
         };
 
         let renew_cancel = CancellationToken::new();
+        let renew_drop_guard = renew_cancel.clone().drop_guard();
         let renew_tasks = TaskTracker::new();
         if let Some(interval) = config.sandbox.renew_interval {
             let renew_client = client.clone();
@@ -164,6 +167,7 @@ impl E2bConnection {
             renew_tasks,
             cleaned_up: Arc::new(AtomicBool::new(false)),
         };
+        renew_drop_guard.disarm();
         Ok(Self { channel, guard })
     }
 }
@@ -226,6 +230,41 @@ async fn prepare_and_start(
         .await
 }
 
+fn upload_stage_dir(remote_path: &str) -> String {
+    let parent = match remote_path.rfind('/') {
+        Some(0) => "/",
+        Some(pos) => &remote_path[..pos],
+        None => ".",
+    };
+    let seq = UPLOAD_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let prefix = parent.trim_end_matches('/');
+    if prefix.is_empty() {
+        format!("/.rutis-upload-{pid}-{nanos}-{seq}")
+    } else {
+        format!("{prefix}/.rutis-upload-{pid}-{nanos}-{seq}")
+    }
+}
+
+async fn remove_stage_dir(
+    client: &E2bClient,
+    sandbox: &SandboxInstance,
+    stage_dir: &str,
+    user: Option<&str>,
+) {
+    let mut rm_spec = E2bProcessSpec::new("rm", ["-rf", "--", stage_dir]);
+    rm_spec.user = user.map(ToOwned::to_owned);
+    let _ = tokio::time::timeout(
+        STAGE_CLEANUP_TIMEOUT,
+        client.run_command(sandbox, &rm_spec, STAGE_CLEANUP_TIMEOUT),
+    )
+    .await;
+}
+
 async fn upload_payload(
     client: &E2bClient,
     sandbox: &SandboxInstance,
@@ -238,22 +277,49 @@ async fn upload_payload(
     if bytes.len() <= chunk_limit {
         return client.upload_file(sandbox, remote_path, bytes, user).await;
     }
+    let stage_dir = upload_stage_dir(remote_path);
+    let mut mkdir_spec = E2bProcessSpec::new("mkdir", ["-p", "--", &stage_dir]);
+    mkdir_spec.user = user.map(ToOwned::to_owned);
+    let mkdir_output = client.run_command(sandbox, &mkdir_spec, timeout).await?;
+    if mkdir_output.exit_code != 0 {
+        let stderr = String::from_utf8_lossy(&mkdir_output.stderr);
+        return Err(E2bError::ProcessExited {
+            exit_code: mkdir_output.exit_code,
+            status: mkdir_output.status,
+            error: Some(format!(
+                "failed to create upload staging directory: {}",
+                stderr.trim()
+            )),
+        });
+    }
+
     let mut parts = Vec::new();
     for (idx, chunk) in bytes.chunks(chunk_limit).enumerate() {
-        let part_path = format!("{remote_path}.rutis-part-{idx:06}");
-        client.upload_file(sandbox, &part_path, chunk, user).await?;
+        let part_path = format!("{stage_dir}/part-{idx:06}");
+        if let Err(error) = client.upload_file(sandbox, &part_path, chunk, user).await {
+            remove_stage_dir(client, sandbox, &stage_dir, user).await;
+            return Err(error);
+        }
         parts.push(part_path);
     }
+
     let mut args = vec![
         "-c".to_owned(),
-        "out=$1; shift; cat -- \"$@\" > \"$out\" && rm -f -- \"$@\"".to_owned(),
+        "out=$1; stage=$2; shift 2; cat -- \"$@\" > \"$stage/assembled\" && mv -f -- \"$stage/assembled\" \"$out\"; status=$?; rm -rf -- \"$stage\"; exit \"$status\"".to_owned(),
         "sh".to_owned(),
         remote_path.to_owned(),
+        stage_dir.clone(),
     ];
     args.extend(parts);
     let mut spec = E2bProcessSpec::new("/bin/sh", args);
     spec.user = user.map(ToOwned::to_owned);
-    let output = client.run_command(sandbox, &spec, timeout).await?;
+    let output = match client.run_command(sandbox, &spec, timeout).await {
+        Ok(output) => output,
+        Err(error) => {
+            remove_stage_dir(client, sandbox, &stage_dir, user).await;
+            return Err(error);
+        }
+    };
     if output.exit_code != 0 {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(E2bError::ProcessExited {
