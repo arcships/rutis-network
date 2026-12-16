@@ -18,12 +18,13 @@ jobs:
     outputs:
       go: ${{ steps.list.outputs.go }}
       ts: ${{ steps.list.outputs.ts }}
+      rust: ${{ steps.list.outputs.rust }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Discover modules and packages
         id: list
         run: |
-          for lang in go ts; do
+          for lang in go ts rust; do
             projects=$(make -s "list-$lang" | jq -Rnce '[inputs | select(length > 0)] | select(length > 0)')
             echo "$lang=$projects" >> "$GITHUB_OUTPUT"
           done
@@ -89,3 +90,17 @@ jobs:
       - run: make ts-setup TS_PACKAGES="$TS_PACKAGES"
       - run: make typecheck TS_PACKAGES="$TS_PACKAGES"
       - run: make ts-test TS_PACKAGES="$TS_PACKAGES"
+
+  rust:
+    name: Rust / ${{ matrix.crate }}
+    needs: projects
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.projects.outputs.rust) }}
+    env:
+      RUST_CRATES: ${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: make rust-check RUST_CRATES="$RUST_CRATES"

@@ -6,8 +6,9 @@ GO_MODULES := $(patsubst %/go.mod,%,$(wildcard $(shell git ls-files '*/go.mod'))
 # A plugin with a missing npm lockfile must still reach npm ci.
 TS_PROJECT_FILES := $(wildcard $(shell git ls-files '*/package-lock.json' '*/tsdown.config.*' ':!link/rcp/testdata/host/package-lock.json' ':!link/messageport/test/electron/package-lock.json'))
 TS_PACKAGES := $(sort $(patsubst %/,%,$(dir $(TS_PROJECT_FILES))))
+RUST_CRATES := $(patsubst %/Cargo.toml,%,$(wildcard $(shell git ls-files 'link/*/Cargo.toml')))
 
-.PHONY: setup fmt fmt-check check test go-check go-vet go-test ts-setup typecheck ts-test list-go list-ts
+.PHONY: setup fmt fmt-check check test go-check go-vet go-test rust-check rust-fmt-check rust-clippy rust-test ts-setup typecheck ts-test list-go list-ts list-rust
 .PHONY: integration integration-tcp integration-ssh integration-quic integration-grpc integration-webrtc integration-peer-group integration-websocket integration-rcp
 .PHONY: integration-rcp-hosts integration-rcp-direct integration-rcp-relay
 
@@ -88,6 +89,20 @@ list-go:
 
 list-ts:
 	@printf '%s\n' $(TS_PACKAGES)
+
+list-rust:
+	@printf '%s\n' $(RUST_CRATES)
+
+rust-fmt-check:
+	@set -e; for crate in $(RUST_CRATES); do cargo fmt --manifest-path "$$crate/Cargo.toml" --all -- --check; done
+
+rust-clippy:
+	@set -e; for crate in $(RUST_CRATES); do cargo clippy --locked --manifest-path "$$crate/Cargo.toml" --all-targets -- -D warnings; done
+
+rust-test:
+	@set -e; for crate in $(RUST_CRATES); do cargo test --locked --manifest-path "$$crate/Cargo.toml"; done
+
+rust-check: rust-fmt-check rust-clippy rust-test
 
 .PHONY: integration-rcp-mobile
 integration-rcp-mobile:

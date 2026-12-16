@@ -47,6 +47,10 @@ Go 嵌入方的 `Provider` 可通过 `Credentials.WSSRoots` 为每次出站 WSS 
 
 客户端声明权限和目标包可见性，向 `BinderLink` 传入显式 `ComponentName`。Kotlin SDK 将大载荷拆成不超过 32 KiB 的帧。重连后使用新提供的服务句柄，退出时停止应用运行时并关闭连接以解除绑定。
 
+## Rust 版 E2B 沙箱
+
+`rutis-link-e2b` 在 E2B 兼容沙箱内启动基于 stdio 换行分帧的远端 rutis 端点，通过控制面 REST API 管理沙箱创建、周期续期与销毁，并通过 `envd` ConnectRPC 的 `process.Process/Start` 与 `SendInput` 将远端进程流桥接为 `rutis_bridge::Channel` 与 `Session`（`rutis 0.25`）。所有端点与密钥由调用方配置。[配置、续期与测试](../../link/e2b/README.zh-CN.md)
+
 ## Go WebSocket
 
 WSS 可配置 `credentialService`。拨号端每次调用 `acquire(address)`，监听端预留名额并检查 Upgrade 后调用 `redeem(path, token)`。签发方在此方法内完成单次兑换，返回公开的 `grant` 和可选在线期限 `onlineUntil`。文件 bearer 的授权名为 `bearer`，匿名 WS 用连接句柄关闭。 [本地控制与游标](../../link/lifecycle/README.zh-CN.md)

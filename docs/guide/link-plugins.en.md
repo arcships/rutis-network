@@ -47,6 +47,10 @@ Protect the exported service with its own signature permission. Return `BinderEn
 
 The client declares the permission and package visibility and passes an explicit `ComponentName` to `BinderLink`. The Kotlin SDK chunks large calls across 32 KiB frames. After a disconnect, use the newly provided service handle. Stop the app and close the link to unbind.
 
+## Rust E2B sandbox
+
+`rutis-link-e2b` launches a newline-framed stdio rutis endpoint inside an E2B-compatible sandbox, manages sandbox creation, periodic timeout renewal and cleanup over the E2B control API, and bridges `envd` ConnectRPC `process.Process/Start` + `SendInput` into a bounded `rutis_bridge::Channel` and `Session` (`rutis 0.25`). All endpoints and API keys are supplied by the caller. [Configuration, renewal and tests](../../link/e2b/README.md)
+
 ## Go WebSocket
 
 Configure `credentialService` for WSS. The dialer calls `acquire(address)` per attempt. The listener reserves capacity and validates the Upgrade before `redeem(path, token)`. The issuer atomically redeems any single-use proof in this call and returns a public `grant` and optional `onlineUntil`. File-backed bearer uses the row-local grant `bearer`. Close anonymous WS by connection handle. [Local controls and cursors](../../link/lifecycle/README.md)
