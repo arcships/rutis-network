@@ -58,6 +58,18 @@ The modules release independently. These builds use session protocol 5 and plugi
 
 | Module | Module version | rutis SDK | Host and test coverage |
 | --- | --- | --- | --- |
+| RCP | v0.2.2 | 0.26.0 | Rebuilt on the 0.26.0 SDK: the Go host plugins on the Go module and the Kotlin/Swift host adapters in the release workflow. Module vet and tests run in CI. |
+| TCP, WSS, gRPC | v0.3.1, v0.3.1, v0.4.1 | 0.26.0 | TCP denies spent grants before signing; all three rebuilt on the 0.26.0 Go SDK. The integration suite runs on main. |
+| SSH, Tailscale, Cloudflared, libp2p | v0.2.2, v0.3.1, v0.2.2, v0.2.2 | 0.26.0 | Rebuilt on the 0.26.0 Go SDK; SSH gains per-device revocation and relay-loss tests. |
+| WebRTC | v0.3.0 | 0.26.0 | Adds a standalone page endpoint shared with MessagePort; Chromium and Pion expiry verified on two live connections. |
+| MessagePort | v0.2.0 | JS 0.26.0, Kotlin 0.26.0 | Page endpoints connect to a reply-capable WebKit handler; the release workflow verifies both npm tarballs and the Android AAR. |
+| WebKit | v0.1.1 | JS 0.26.0, Swift 0.26.0 | Rebuilt on the 0.26.0 SDKs. |
+| Android Binder | v0.1.1 | Kotlin 0.26.0 | The release AAR is verified from isolated source bundles. |
+| E2B | v0.2.0 | Rust 0.26.0 | fmt, clippy and tests run in CI; the release workflow publishes the crate to crates.io. |
+| UDP, MQTT 5 | v0.1.1 each | 0.26.0 | Archives re-verified by the release workflow's host integration test on Linux amd64. |
+| mDNS, peer group | v0.1.3 each | 0.26.0 | The peer group adds direct-ring RPC isolation tests; both rebuilt on the 0.26.0 Go SDK. |
+| Shared lifecycle library | v0.2.1 | 0.26.0 | Rebuilt on the 0.26.0 Go SDK. |
+| ADB, usbmuxd | v0.1.0 each | 0.26.0 | First releases: per-device USB forward management for Android (adb) and iOS (usbmuxd), wired through link/tcp; release workflow support added. |
 | RCP | [v0.2.0](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.0) | 0.25.1 | Go, Kotlin and Swift. All three pairs passed bidirectional RPC over direct and relay on desktop and the Android/iOS simulators. |
 | RCP | [v0.2.1](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.1) | 0.25.2 | Go, Kotlin and Swift passed 12 bidirectional RPC cases over direct and relay connections on desktop and the Android/iOS simulators, plus 8 revocation and restart cases. [Acceptance results](https://github.com/arcships/rutis-network/pull/112) |
 | TCP, WSS, gRPC | v0.3.0, v0.3.0, v0.4.0 | 0.23.0 | Native rutis hosts on Linux with Go plugins. [Transport integration](https://github.com/arcships/rutis-network/actions/workflows/integration.yml) |

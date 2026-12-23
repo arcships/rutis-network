@@ -27,7 +27,7 @@ runs:
       if: startsWith(inputs.tag, 'link/binder/')
       with:
         repository: arcships/rutis
-        ref: 9ea3074d784fa3e5723ddd6c08db3bbb44d411ff # v0.25.2
+        ref: df8ec2a0abdf3ec2cb31c149cb971d71c8da065f # v0.26.0
         path: .sdk/rutis
         persist-credentials: false
     - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3

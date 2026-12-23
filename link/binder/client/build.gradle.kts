@@ -26,10 +26,10 @@ dependencies {
         implementation(project(":library"))
     } else {
         implementation(files(aar))
-        implementation("io.github.arcships:rutis:0.25.2")
+        implementation("io.github.arcships:rutis:0.26.0")
     }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    ksp("io.github.arcships:rutis-ksp:0.25.2")
+    ksp("io.github.arcships:rutis-ksp:0.26.0")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

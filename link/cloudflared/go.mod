@@ -2,7 +2,7 @@ module github.com/arcships/rutis-network/link/cloudflared
 
 go 1.24
 
-require github.com/arcships/rutis/go/rutis v0.23.0
+require github.com/arcships/rutis/go/rutis v0.26.0
 
 require (
 	github.com/arcships/rutis-network/link/lifecycle v0.2.0

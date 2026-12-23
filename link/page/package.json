@@ -4,8 +4,17 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "exports": { ".": { "types": "./dist/page.d.mts", "import": "./dist/page.mjs" } },
-  "files": ["dist", "README.md", "README.zh-CN.md"],
+  "exports": {
+    ".": {
+      "types": "./dist/page.d.mts",
+      "import": "./dist/page.mjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "README.zh-CN.md"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && tsdown",
@@ -13,7 +22,7 @@
     "test:unit": "npm run build && node --test test/*.test.mjs"
   },
   "devDependencies": {
-    "@arcships/rutis-runtime": "0.23.0",
+    "@arcships/rutis-runtime": "0.26.0",
     "buffer": "6.0.3",
     "tsdown": "0.23.7",
     "typescript": "6.0.3"

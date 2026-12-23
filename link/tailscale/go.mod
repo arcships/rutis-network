@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/arcships/rutis-network/link/lifecycle v0.2.0
 	github.com/arcships/rutis-network/link/tcp v0.3.0
-	github.com/arcships/rutis/go/rutis v0.23.0
+	github.com/arcships/rutis/go/rutis v0.26.0
 	tailscale.com v1.106.1
 )
 

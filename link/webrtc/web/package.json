@@ -15,9 +15,9 @@
     "test:package": "node --test --test-reporter=../../../scripts/integration-reporter.mjs test/package.mjs"
   },
   "devDependencies": {
-    "@arcships/rutis": "0.23.0",
-    "@arcships/rutis-host": "0.23.0",
-    "@arcships/rutis-runtime": "0.23.0",
+    "@arcships/rutis": "0.26.0",
+    "@arcships/rutis-host": "0.26.0",
+    "@arcships/rutis-runtime": "0.26.0",
     "@types/node": "^22.0.0",
     "buffer": "6.0.3",
     "playwright": "1.62.1",

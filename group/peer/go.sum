@@ -1,7 +1,7 @@
 github.com/arcships/rutis-network/discovery/mdns v0.1.2 h1:bApo+C1Lo6OwoWEl1NNO8BaLOmibmT46incbubMdkFw=
 github.com/arcships/rutis-network/discovery/mdns v0.1.2/go.mod h1:OAWx7mGjCwrRf15RH0mfzkpIjz2GfLsha3y5scjTLls=
-github.com/arcships/rutis/go/rutis v0.23.0 h1:K9m6tbHbrHowIR3GIU8s/sP7UClJf0cAviZtlqX+wxw=
-github.com/arcships/rutis/go/rutis v0.23.0/go.mod h1:JLxW7fPIlGfD7O0VeBXIQd+Mdya5ZYprMhBIAUSQ258=
+github.com/arcships/rutis/go/rutis v0.26.0 h1:LZ7mESHhN6tOJ5ydRlOXzMDOIFgXxLDavPjp9CKcqrI=
+github.com/arcships/rutis/go/rutis v0.26.0/go.mod h1:JLxW7fPIlGfD7O0VeBXIQd+Mdya5ZYprMhBIAUSQ258=
 github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/miekg/dns v1.1.73 h1:uhT8nJxmTrPJYClxVxTCX+CVn6qnzSiybRk72Z6DgrE=
