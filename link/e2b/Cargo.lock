@@ -975,9 +975,9 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rutis"
-version = "0.25.2"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1523cf765fc3b8001ba480061fd8aa0bb5de8b9ea3e95c2e1a4d620de57124d2"
+checksum = "5dc9e299fc8c0f11258c4672c8cef4420683e24581a40493c9ff434ca31c18e0"
 dependencies = [
  "erased-serde",
  "rutis-macros",
@@ -991,9 +991,9 @@ dependencies = [
 
 [[package]]
 name = "rutis-bridge"
-version = "0.25.2"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6e32b5420e558e5284faf68cac79faf9330551b30437e9267f9bce16476f1ac"
+checksum = "8a55526834582724158f1a24c00043c293862d54f03b6af2d913715b474f1c19"
 dependencies = [
  "getrandom 0.2.17",
  "libc",
@@ -1010,7 +1010,7 @@ dependencies = [
 
 [[package]]
 name = "rutis-link-e2b"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1030,9 +1030,9 @@ dependencies = [
 
 [[package]]
 name = "rutis-macros"
-version = "0.25.2"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5c07b55e014c4876805e9cf93ca233d1a3d1a9d2c1c99d0a0453d91188ab3db"
+checksum = "ef68774c6a54d66657b0dcc5c95c4222c74b4c232b18bd64b3484aba6f138f18"
 dependencies = [
  "proc-macro2",
  "quote",

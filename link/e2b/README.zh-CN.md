@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-`rutis-link-e2b` 是一个 Rust 连接插件 crate（`rutis 0.25`），用于在 E2B 兼容沙箱内启动远端 rutis 端点，并将其按行分帧的 stdio 流桥接为标准的 `rutis_bridge::Channel` 与 `Session`。
+`rutis-link-e2b` 是一个 Rust 连接插件 crate（`rutis 0.26`），用于在 E2B 兼容沙箱内启动远端 rutis 端点，并将其按行分帧的 stdio 流桥接为标准的 `rutis_bridge::Channel` 与 `Session`。
 
 ## 工作方式
 

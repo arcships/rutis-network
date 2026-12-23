@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-`rutis-link-e2b` is a Rust link crate (`rutis 0.25`) that runs a remote rutis endpoint inside an E2B-compatible sandbox and bridges its newline-framed stdio stream into a `rutis_bridge::Channel` and `Session`.
+`rutis-link-e2b` is a Rust link crate (`rutis 0.26`) that runs a remote rutis endpoint inside an E2B-compatible sandbox and bridges its newline-framed stdio stream into a `rutis_bridge::Channel` and `Session`.
 
 ## How it works
 
