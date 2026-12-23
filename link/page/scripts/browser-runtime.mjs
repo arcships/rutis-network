@@ -11,7 +11,8 @@ export function browserConfig(configUrl) {
   const { name, version } = require(manifest)
   // The browser binding aliases the protocol-5 session and codec sources;
   // 0.26.0 keeps the same files. Review the alias when a release changes them.
-  if (!['0.23.0', '0.26.0'].includes(version)) throw Error('Review the browser binding for this rutis release')
+  if (!['0.23.0', '0.26.0'].includes(version))
+    throw Error('Review the browser binding for this rutis release')
 
   const aliases = {
     'rutis-session-v5': join(runtime, 'src/session.mjs'),
