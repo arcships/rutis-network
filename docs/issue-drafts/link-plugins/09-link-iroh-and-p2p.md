@@ -2,7 +2,7 @@
 
 状态：已发布为 [#9](https://github.com/arcships/rutis-network/issues/9)。优先级 P3。依赖契约 #1。设计稿：[PR #19](https://github.com/arcships/rutis-network/pull/19)。
 
-版本基线：rutis 0.21.0（2026-11-05），会话协议 4，插件 API 3。
+版本基线：rutis 0.26.0（2026-12-23），会话协议 5，插件 API 3。
 
 ## 问题
 

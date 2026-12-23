@@ -11,6 +11,8 @@
 
 rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集合，让软件可以在运行中建立、管理和撤下这些连接。一个应用可以先在单个进程里运行，等任务需要时，再把同一容器里的另一个进程、远端的计算服务或浏览器里的程序接入进来。各部分仍在适合自己的环境里运行，应用可以改变它们的组合。这样，一个程序就有了演进为集群的余地。
 
+版本基线：rutis 0.26.0（会话协议 5，插件 API 3，`rutis.json` format 1）。0.19.3 把服务改名为 `rutis/sessions`；0.20 改了卸载顺序，并让会话有自己的写线程；0.21 把收到的函数改为默认异步，并改了错误文本；0.23 把会话协议升到 5（所有端一起升级，WebSocket 子协议 `rutis.5`）；0.25 加了 `rutis/sessions.open(far, { maxMessage })` 与移动 custom link；0.26 都是 additive（Rust 最低 1.98）。
+
 ## 软件怎样组织这些连接
 
 开发者选择连接插件，配置对端身份和准入规则。应用可以随启动加载插件，也可以在运行中通过 `rutis/loader` 创建或移除连接插件。插件按所选网络的方式接入对端，rutis 将连接建立为会话。会话建立后，应用就能按服务名使用对端提供的能力。[rutis 会话](https://github.com/arcships/rutis/blob/v0.23.0/docs/guide/nodes.md) · [连接插件指南](docs/guide/link-plugins.md)

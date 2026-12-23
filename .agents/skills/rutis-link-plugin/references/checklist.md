@@ -1,6 +1,6 @@
 # Link plugin checklist
 
-Baseline: rutis 0.23.0 (session protocol 5, `rutis.json` format 1, plugin API 3).
+Baseline: rutis 0.26.0 (session protocol 5, `rutis.json` format 1, plugin API 3).
 
 ## Contract
 
@@ -10,7 +10,7 @@ Baseline: rutis 0.23.0 (session protocol 5, `rutis.json` format 1, plugin API 3)
 - [ ] The far end's `Hello` id names remote plugins `<id>:<plugin>`; the link plugin does not assign or rewrite it.
 - [ ] One channel = one session; session lifecycle is bound to the channel.
 - [ ] Reconnect/backoff lives in the link plugin, not in the session.
-- [ ] A listen side opens one session per connection. Same-id replacement is implemented in Rust with `Session::handshake` + `Greeted::id()`; non-Rust is **unsupported** (0.23.0 `open(far)` has no id, and `session_key(row)` is first-wins).
+- [ ] A listen side opens one session per connection. Same-id replacement is implemented in Rust with `Session::handshake` + `Greeted::id()`; non-Rust is **unsupported** (0.26.0 `open(far)` has no id, and `session_key(row)` is first-wins).
 - [ ] No cross-link `links` manager, global `connect` service, cross-link registry or central credential store; composition is row + session + service name.
 - [ ] For WebSocket, test independent `link/websocket` endpoints against each other and check wire interoperability with the host reference transport.
 

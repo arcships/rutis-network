@@ -11,6 +11,8 @@ When you first deploy an application, you may not know every program it will nee
 
 rutis-network provides connection plugins for [rutis](https://github.com/arcships/rutis). They let an application establish, manage, and close connections while it runs. An application can start as a single process, then bring in another process in the same container, a remote compute service, or a program in a browser as the work requires. Each part keeps running where it belongs. The application can change which parts work together and grow into a cluster.
 
+Baseline: rutis 0.26.0 (session protocol 5, plugin API 3, `rutis.json` format 1). 0.19.3 renamed the service to `rutis/sessions`; 0.20 changed unload order and gave a session its own writer thread; 0.21 made received functions asynchronous and changed error texts; 0.23 moved the session protocol to 5 (every end upgrades together; the WebSocket subprotocol is `rutis.5`); 0.25 added `rutis/sessions.open(far, { maxMessage })` and the mobile custom-link entry; 0.26 is additive (Rust minimum 1.98).
+
 ## How an application manages connections
 
 Choose a connection plugin and configure which peers may connect. The application can load the plugin at startup or use `rutis/loader` to create and remove plugin instances at runtime. The plugin connects to the peer over the chosen network. Rutis opens a session over that connection, and the application can call the peer’s services by name. [Rutis sessions](https://github.com/arcships/rutis/blob/v0.23.0/docs/guide/nodes.en.md) · [Connection plugin guide](docs/guide/link-plugins.en.md)

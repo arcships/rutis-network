@@ -1,6 +1,6 @@
 # Link plugin API
 
-This file is the part of the rutis plugin API a link plugin needs, written against rutis **0.23.0** (2026-11-20): session protocol 5, `rutis.json` format 1, plugin API 3. The rutis repository is authoritative; check `docs/guide/plugin-api.md` ("Your own connection") and `crates/rutis-bridge/src/session/plugin/open.rs` when the host changes.
+This file is the part of the rutis plugin API a link plugin needs, written against rutis **0.26.0** (2026-12-23): session protocol 5, `rutis.json` format 1, plugin API 3. The rutis repository is authoritative; check `docs/guide/plugin-api.md` ("Your own connection") and `crates/rutis-bridge/src/session/plugin/open.rs` when the host changes.
 
 ## The contract
 
@@ -74,7 +74,7 @@ export default definePlugin({
 - `receive` completes when the message is in the session's receive queue; the queue is 64 messages, and a full queue waits, carrying backpressure to the connection.
 - The far end's plugins here are called `<far id>:<plugin>`; to make the far end run a plugin, write a row `<connection row>:<plugin>` (for example `relay:contacts`). While the far end is absent, that row waits.
 - There is no `peer`, `token`, `credential` or `identity` parameter. Do not add one.
-- `open(far)` returns `Near` immediately and does not expose the far end's `Hello` id. Only Rust's `Session::handshake` gives `Greeted::id()` before mounting. A non-Rust listen bridge therefore cannot do same-id replacement as of 0.23.0. `session_key(row)` is first-wins: a second session under the same row registers no handle, so `<row>:<plugin>` only addresses the first. Do not write "coexist"; see "Listen-side replacement" below.
+- `open(far)` returns `Near` immediately and does not expose the far end's `Hello` id. Only Rust's `Session::handshake` gives `Greeted::id()` before mounting. A non-Rust listen bridge therefore cannot do same-id replacement as of 0.26.0. `session_key(row)` is first-wins: a second session under the same row registers no handle, so `<row>:<plugin>` only addresses the first. Do not write "coexist"; see "Listen-side replacement" below.
 
 ## Callbacks and 0.21
 
@@ -103,7 +103,7 @@ The session has **no half-close**: `near.end` ends everything. EOF in one direct
 - Reconnect/backoff belongs to the link plugin: 0.5 s → 30 s exponential; an auth rejection retries every 30 s; a protocol mismatch stops; the backoff resets after 60 s connected. The session never reconnects.
 - Heartbeat belongs to the adapter (SSH keepalive, WebSocket ping, gRPC keepalive, Tailscale's own); the bridge does not invent a generic heartbeat frame. A failed heartbeat closes the connection and maps to `near.end`.
 - Since 0.20, unloading runs one reverse stack, one entry at a time: register the adapter cleanup once (in `apply`, `ctx.effect`, or the cleanup `apply` returns); a cleanup cannot register another cleanup or wait for another one.
-- Since 0.20, a session sends on its own writer thread. `rutis/sessions.open(far)` leaves the outbound queue unbounded (`SessionOptions::outbound_limit` is a host option), and a bridge-side queue does **not** bound it. Rust sets `Session::options(SessionOptions { outbound_limit: Some(bytes) })`; non-Rust `open(far)` has no such option, so this is a blocking API gap (O2).
+- Since 0.20, a session sends on its own writer thread. `rutis/sessions.open(far)` leaves the outbound queue unbounded (`SessionOptions::outbound_limit` is a host option), and a bridge-side queue does **not** bound it. Rust sets `Session::options(SessionOptions { outbound_limit: Some(bytes) })`; since 0.25 non-Rust `open(far, { maxMessage })` declares the channel's per-message limit, but the session's outbound queue limit is still not exposed to `open`, so this remains a blocking API gap (O2).
 - `rutis-host/listen` uses the far end's `Hello` id for replacement: a newer connection with the same id unloads the old session's remote plugins, closes the old connection with 4002, then mounts the new session. This is Rust-only today; the session core keeps no ids and replaces nothing.
 - A handshake failure on a listen side does not print; the dialer writes the reason.
 

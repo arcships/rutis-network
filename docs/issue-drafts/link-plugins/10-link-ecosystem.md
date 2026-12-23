@@ -2,7 +2,7 @@
 
 状态：已发布为 [#10](https://github.com/arcships/rutis-network/issues/10)。优先级 P2。依赖契约 #1 与至少一个 T1 插件。设计稿：[PR #20](https://github.com/arcships/rutis-network/pull/20)。
 
-版本基线：rutis 0.21.0（2026-11-05），会话协议 4，插件 API 3。
+版本基线：rutis 0.26.0（2026-12-23），会话协议 5，插件 API 3。
 
 ## 问题
 
@@ -57,7 +57,7 @@
 
 ## 验收
 
-- [ ] TS/Python/Rust 模板可复制、可运行、只依赖 `rutis/sessions`；在 0.21.0 上跑通。
+- [ ] TS/Python/Rust 模板可复制、可运行、只依赖 `rutis/sessions`；在 0.26.0 上跑通。
 - [ ] `link/echo` 在 localhost TCP 上可跑；WebSocket 复用核心 `websocket::dial` / `websocket::listen`；没有纯 HTTP link 模板。
 - [ ] 一致性测试套件覆盖上述行为，至少一个语言接入 CI。
 - [ ] `docs/guide/link-plugins.md`（及 `.en.md`）有 adapter 目录，T1/T2/T3 和场景清楚。

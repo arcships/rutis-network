@@ -2,7 +2,7 @@
 
 状态：已发布为 [#1](https://github.com/arcships/rutis-network/issues/1)。优先级 P0。设计稿：[PR #11](https://github.com/arcships/rutis-network/pull/11)。
 
-版本基线：rutis 0.21.0（2026-11-05），会话协议 4，插件 API 3。0.19.3 把服务 `sessions` 改名为 `rutis/sessions`；0.20 改了卸载顺序和会话写线程；0.21 把收到的函数改为默认异步，并改了错误文本。
+版本基线：rutis 0.26.0（2026-12-23），会话协议 5，插件 API 3。0.19.3 把服务 `sessions` 改名为 `rutis/sessions`；0.20 改了卸载顺序和会话写线程；0.21 把收到的函数改为默认异步，并改了错误文本；0.23 会话协议升到 5（所有端一起升级，链接插件仍不得解析 session 协议）；0.25 加 `sessions.open(far, { maxMessage })`；0.26 都是 additive。
 
 ## 问题
 
@@ -37,7 +37,7 @@
 
 ## 关键决策
 
-- **listen 顶替**：Rust 用 `Session::handshake` 拿 `Greeted::id()`，先卸旧 session、再挂新 session。0.21.0 的 `open(far)` 只返回 `{ receive, end }`，不暴露远端 id；因此非 Rust 的 listen bridge 不能按 `Hello` id 顶替。契约要求：Rust 实现顶替；其它语言不支持同 id 顶替，同一个 row 下第二条 session 不注册 handle，需要顶替必须用 Rust（O1 阻塞）。禁止解析 session 协议，也禁止拿 SSH 用户 / tailnet 节点 / token 代替 `Hello` id。
+- **listen 顶替**：Rust 用 `Session::handshake` 拿 `Greeted::id()`，先卸旧 session、再挂新 session。截至 0.26.0，`open(far)` 仍只返回 `{ receive, end }`，不暴露远端 id；因此非 Rust 的 listen bridge 不能按 `Hello` id 顶替。契约要求：Rust 实现顶替；其它语言不支持同 id 顶替，同一个 row 下第二条 session 不注册 handle，需要顶替必须用 Rust（O1 阻塞）。禁止解析 session 协议，也禁止拿 SSH 用户 / tailnet 节点 / token 代替 `Hello` id。
 - **认证与身份分开**：adapter 做准入；`Hello` 的 `endpoint` 是身份。`open` 不加 `peer` / `token` / `credential` / `identity`。
 - **bridge 不做第二层 session**：只 framing、backpressure、close/EOF 映射和生命周期。
 - **WebSocket 不是新 link plugin**：核心已经有 `websocket::dial` / `websocket::listen`，`rutis-host/listen` 也用它；第一波只把现有 WebSocket 连接写成参考示例，不新增 `link/websocket`。纯 HTTP 请求/响应不是 link，HTTP 只作为 WebSocket 升级或 gRPC 的承载。
