@@ -58,6 +58,18 @@ rutis-network 是 [rutis](https://github.com/arcships/rutis) 的连接插件集�
 
 | 模块 | 模块版本 | rutis SDK | 宿主与验收环境 |
 | --- | --- | --- | --- |
+| RCP | v0.2.2 | 0.26.0 | 基于 0.26.0 SDK 重新构建：Go 宿主插件用 Go 模块，Kotlin/Swift 宿主适配器在发布工作流里构建。各模块的 vet 与测试在 CI 运行。 |
+| TCP、WSS、gRPC | v0.3.1、v0.3.1、v0.4.1 | 0.26.0 | TCP 在签名前拒绝已消费的 grant；三者都基于 0.26.0 Go SDK 重新构建。集成测试在 main 上运行。 |
+| SSH、Tailscale、Cloudflared、libp2p | v0.2.2、v0.3.1、v0.2.2、v0.2.2 | 0.26.0 | 基于 0.26.0 Go SDK 重新构建；SSH 补充按设备撤权与中继丢失测试。 |
+| WebRTC | v0.3.0 | 0.26.0 | 新增与 MessagePort 共用的独立 page endpoint；Chromium 与 Pion 的到期事件在两条活动连接上验证。 |
+| MessagePort | v0.2.0 | JS 0.26.0、Kotlin 0.26.0 | page endpoint 接入可回包的 WebKit handler；发布工作流验证两份 npm tarball 与 Android AAR。 |
+| WebKit | v0.1.1 | JS 0.26.0、Swift 0.26.0 | 基于 0.26.0 SDK 重新构建。 |
+| Android Binder | v0.1.1 | Kotlin 0.26.0 | 正式 AAR 从隔离源码包验证。 |
+| E2B | v0.2.0 | Rust 0.26.0 | CI 运行 fmt、clippy 与测试；发布工作流把 crate 发布到 crates.io。 |
+| UDP、MQTT 5 | 各 v0.1.1 | 0.26.0 | 发布工作流在 Linux amd64 上重跑宿主集成测试验证归档。 |
+| mDNS、peer group | 各 v0.1.3 | 0.26.0 | peer group 新增直连 ring RPC 隔离测试；两者基于 0.26.0 Go SDK 重新构建。 |
+| 共享 lifecycle 库 | v0.2.1 | 0.26.0 | 基于 0.26.0 Go SDK 重新构建。 |
+| ADB、usbmuxd | 各 v0.1.0 | 0.26.0 | 首次发布：Android（adb）与 iOS（usbmuxd）的按设备 USB 转发管理，经 link/tcp 接入；发布工作流补齐支持。 |
 | RCP | [v0.2.0](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.0) | 0.25.1 | Go、Kotlin、Swift 三组配对，桌面及 Android/iOS 模拟器均通过直连、中继双向 RPC。 |
 | RCP | [v0.2.1](https://github.com/arcships/rutis-network/releases/tag/link/rcp/v0.2.1) | 0.25.2 | Go、Kotlin、Swift 在桌面和 Android/iOS 模拟器上通过 12 个直连或中继双向 RPC 场景，以及 8 个撤权与进程重启场景。[验收记录](https://github.com/arcships/rutis-network/pull/112) |
 | TCP、WSS、gRPC | v0.3.0、v0.3.0、v0.4.0 | 0.23.0 | Linux 原生 rutis 宿主加载 Go 插件。[集成测试](https://github.com/arcships/rutis-network/actions/workflows/integration.yml) |

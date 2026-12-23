@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [.library(name: "RutisWebKit", targets: ["RutisWebKit"])],
     dependencies: [
-        .package(url: "https://github.com/arcships/rutis.git", exact: "0.25.2"),
+        .package(url: "https://github.com/arcships/rutis.git", exact: "0.26.0"),
     ],
     targets: [
         .target(name: "RutisWebKit", dependencies: [.product(name: "Rutis", package: "rutis")]),

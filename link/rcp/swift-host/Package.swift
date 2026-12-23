@@ -12,7 +12,7 @@ let package = Package(
     dependencies: [
         .package(name: "RCPTransport", path: "../swift"),
         candidate ? .package(name: "rutis", path: "../candidate-sdk")
-                  : .package(url: "https://github.com/arcships/rutis.git", exact: "0.25.2"),
+                  : .package(url: "https://github.com/arcships/rutis.git", exact: "0.26.0"),
     ],
     targets: [
         .target(name: "RutisRCPHost", dependencies: [

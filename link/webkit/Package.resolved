@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/arcships/rutis.git",
       "state" : {
-        "revision" : "9ea3074d784fa3e5723ddd6c08db3bbb44d411ff",
-        "version" : "0.25.2"
+        "revision" : "df8ec2a0abdf3ec2cb31c149cb971d71c8da065f",
+        "version" : "0.26.0"
       }
     },
     {

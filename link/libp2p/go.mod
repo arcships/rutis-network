@@ -3,7 +3,7 @@ module github.com/arcships/rutis-network/link/libp2p
 go 1.26.0
 
 require (
-	github.com/arcships/rutis/go/rutis v0.23.0
+	github.com/arcships/rutis/go/rutis v0.26.0
 	github.com/libp2p/go-libp2p v0.52.0
 	github.com/multiformats/go-multiaddr v0.16.1
 )

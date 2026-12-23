@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/arcships/rutis-network/link/tcp v0.3.0
-	github.com/arcships/rutis/go/rutis v0.23.0
+	github.com/arcships/rutis/go/rutis v0.26.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	go.etcd.io/bbolt v1.5.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1
