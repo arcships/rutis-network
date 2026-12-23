@@ -2,7 +2,7 @@
 
 状态：已发布为 [#8](https://github.com/arcships/rutis-network/issues/8)。优先级 P2（8a 设备链路）/ P3（8b 远控服务）。依赖契约 #1 与 `link/tcp` #6。设计稿：[PR #18](https://github.com/arcships/rutis-network/pull/18)。
 
-版本基线：rutis 0.21.0（2026-11-05），会话协议 4，插件 API 3。
+版本基线：rutis 0.26.0（2026-12-23），会话协议 5，插件 API 3。
 
 ## 问题
 
@@ -37,6 +37,8 @@
 4. listen 侧：Rust 用 `Session::handshake` 才能同 id 顶替；非 Rust `open(far)` 不暴露 id，移动端如果多连接需写明限制。
 
 ### 8b 远控服务（应用层，不是 link）
+
+0.25 起 Swift/Kotlin 应用可以用 `RutisApp(link:)` 的 custom link 直接接入 rutis（自己的连接层与凭据，[自定义通道](https://github.com/arcships/rutis/blob/main/docs/guide/custom-link.md)）；设备 App 作为宿主接入宿主时优先走这条路，`screen` / `input` 仍是应用服务，不进 link layer。
 
 1. 定义 `screen` / `input` / `audio` / `clipboard` 服务的形状（先最小 `screen` + `input`）；
 2. 远控 plugin 可以用 RDP/VNC/SPICE/RustDesk/scrcpy/WebRTC 实现；

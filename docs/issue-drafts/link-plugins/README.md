@@ -2,7 +2,7 @@
 
 状态：已发布为 [#1](https://github.com/arcships/rutis-network/issues/1)–[#10](https://github.com/arcships/rutis-network/issues/10)。本地保留草案用于评审和追溯，**本地草案是 issue body 的来源**。Agent 指南：[.agents/skills/rutis-link-plugin/SKILL.md](../../../.agents/skills/rutis-link-plugin/SKILL.md)。
 
-版本基线：**rutis 0.21.0**（2026-11-05），会话协议 4，`rutis.json` format 1，插件 API 3。0.19.3 把服务 `sessions` 改名为 `rutis/sessions`；0.20 改了卸载顺序与会话写线程；0.21 把收到的函数改为默认异步，并改了错误文本（按 code 匹配）。这些变化已经写进草案和 skill。
+版本基线：**rutis 0.26.0**（2026-12-23），会话协议 5，`rutis.json` format 1，插件 API 3。0.19.3 把服务 `sessions` 改名为 `rutis/sessions`；0.20 改了卸载顺序与会话写线程；0.21 把收到的函数改为默认异步，并改了错误文本（按 code 匹配）；0.23 会话协议升到 5（所有端一起升级，WebSocket 子协议 `rutis.5`，链接插件仍不得解析 session 协议）；0.25 加 `rutis/sessions.open(far, { maxMessage })` 与移动 custom link；0.26 都是 additive（Rust 最低 1.98）。这些变化已经写进草案和 skill。
 
 这组 issue 承载“链接层 adapter / link plugin”的契约、跨网络方案分析、场景优先级和后续拓展。设计依据：
 
@@ -19,7 +19,7 @@
 - rutis 完全信任链接层放进来的连接；session 不做认证，不碰 token、TLS、Tailscale、ACL。
 - `rutis/sessions.open(far)` 足够：不加 peer 参数，session 生命周期只绑 channel。
 - 建议形态：**adapter + bridge**。adapter 是网络工具相关的一层；bridge 是 framing + `rutis/sessions.open(far)` + 生命周期，每种语言一份。
-- listen 顶替需要握手后的远端 id。Rust 用 `Session::handshake` 拿 `Greeted::id()`；0.21.0 的 `open(far)` 只返回 `{ receive, end }`，其它语言拿不到 id，因此**非 Rust 的 listen 顶替暂不可实现**。契约要求：Rust 实现顶替；其它语言接受一条连接一个 session，并写明限制，不得解析 session `Hello`，也不得拿 adapter 的准入身份代替。
+- listen 顶替需要握手后的远端 id。Rust 用 `Session::handshake` 拿 `Greeted::id()`；截至 0.26.0，`open(far)` 仍只返回 `{ receive, end }`，其它语言拿不到 id，因此**非 Rust 的 listen 顶替暂不可实现**。契约要求：Rust 实现顶替；其它语言接受一条连接一个 session，并写明限制，不得解析 session `Hello`，也不得拿 adapter 的准入身份代替。
 - 错误按 `code` 匹配，不按文本匹配（0.21）。
 - 组合靠 `rutis.json` row + `<link row>:<plugin>` + 服务名；不做跨 link 的 `links` manager / 全局 `connect` 服务 / 中心凭据库。
 - 链接层指南放在**本仓库**的 `docs/guide/link-plugins.md`；rutis 主仓库只在 `plugin-api.md` / `nodes.md` 的“自建连接”里加链接。

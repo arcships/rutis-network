@@ -2,7 +2,7 @@
 
 状态：已发布为 [#2](https://github.com/arcships/rutis-network/issues/2)。优先级 P0。依赖契约 issue #1。设计稿：[PR #12](https://github.com/arcships/rutis-network/pull/12)。
 
-版本基线：rutis 0.21.0（2026-11-05），会话协议 4，插件 API 3。
+版本基线：rutis 0.26.0（2026-12-23），会话协议 5，插件 API 3。
 
 ## 问题
 
@@ -38,7 +38,7 @@
 - **TCP 类 adapter 的地基**：SSH forward、Tailscale、Cloudflare access、ADB、usbmuxd、frp/rathole 最终都给本地/公网 TCP，统一落在 #6 的 bridge 上。没有 #6，这些 adapter 会各写一遍 framing。
 - **不能做 VPN 的场景**：手机、浏览器、临时机器、第三方。Cloudflare Tunnel / WebRTC / iroh 覆盖这些场景，但代价是公开入口或 relay。
 - **中国/VPS**：Tailscale 的控制面和 DERP 可能不可用；frp/rathole/SSH `-R` 是现实选项。
-- **0.21 的能力边界**：非 Rust 的 listen 顶替做不了（`open` 不暴露远端 id）；需要顶替的监听侧先用 Rust。
+- **截至 0.26 的能力边界**：非 Rust 的 listen 顶替做不了（`open` 不暴露远端 id）；需要顶替的监听侧先用 Rust。
 - **不承诺生产**：iroh 仍是原型；Cloudflare 公开入口有安全边界；gRPC 受 HTTP/2 中间层限制。
 
 ## 验收
